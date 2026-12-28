@@ -896,7 +896,7 @@ function DashboardWhoop(props) {
   const nf = (n) => Number(n).toLocaleString("en-US");
   const zone = (v, hi, lo) => (v == null ? C.mu : v >= hi ? C.ok : v >= lo ? C.mid : C.bad);
   const isToday = activeDate === today;
-  const rec = d.recovery, score = d.score, bb = d.bodyBattery, sl = d.sleep, steps = d.steps;
+  const rec = d.recovery, score = d.score, bbMax = d.bodyBattery, bbCurrent = d.bodyBatteryLatest ?? d.bodyBattery, sl = d.sleep, steps = d.steps;
   const calIn = d.calIn || 0, calOut = d.calOut || 0, hasIn = calIn > 0;
   const balance = hasIn && calOut > 0 ? Math.round(calIn - calOut) : null;
   const STEPS_GOAL = d.stepGoal || 10000;
@@ -960,7 +960,18 @@ function DashboardWhoop(props) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
         {ringCard("moon", "Sueño", score != null ? score / 100 : 0, zone(score, 80, 60), score != null ? `${score}%` : "—", sl ? `${fmtHM(sl)} dormidas · puntaje Garmin` : "Sin datos de sueño")}
         {ringCard("heart", "Recuperación", rec != null ? rec / 100 : 0, zone(rec, 67, 34), rec != null ? `${rec}%` : "—", "Sueño + HRV base + pulso en reposo")}
-        {ringCard("battery", "Batería corporal", bb != null ? bb / 100 : 0, zone(bb, 67, 34), bb != null ? `${bb}%` : "—", d.bodyBatteryWake != null ? `Al despertar ${d.bodyBatteryWake}% · máximo ${bb}%` : "Máximo del día")}
+        {ringCard(
+          "battery",
+          `Batería corporal${isToday && d.bodyBatteryLatest != null ? " · en vivo" : ""}`,
+          bbCurrent != null ? bbCurrent / 100 : 0,
+          zone(bbCurrent, 67, 34),
+          bbCurrent != null ? `${bbCurrent}%` : "—",
+          d.bodyBatteryLatest != null
+            ? `${isToday ? "Nivel actual" : "Al cierre"}${d.bodyBatteryWake != null ? ` · despertar ${d.bodyBatteryWake}%` : ""}${bbMax != null ? ` · máx ${bbMax}%` : ""}`
+            : d.bodyBatteryWake != null
+            ? `Al despertar ${d.bodyBatteryWake}% · máximo ${bbMax}%`
+            : "Máximo del día"
+        )}
       </div>
 
       <WhCard C={C} title={msgLabel}>
