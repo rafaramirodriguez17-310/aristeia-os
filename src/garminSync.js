@@ -197,3 +197,16 @@ export async function fetchGarminSync({ days = 14, to, activitiesLimit = 40 } = 
   }
   return data;
 }
+
+export async function fetchGarminCached() {
+  const res = await fetch("/api/garmin/cached", {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || `Error cargando sync automático (HTTP ${res.status})`);
+  }
+  return data;
+}
+

@@ -14,6 +14,7 @@ import {
   mergeGarminActivities,
   mergeGarminBiometrics,
   fetchGarminSync,
+  fetchGarminCached,
 } from "./garminSync.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3259,13 +3260,16 @@ function Running({ runs = [], setRuns, garminActivities = [], runGoal, setRunGoa
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB: AJUSTES (SISTEMA, GARMIN CONNECT API, PERFIL Y METAS)
 // ─────────────────────────────────────────────────────────────────────────────
-function Ajustes({ theme, toggleTheme, exportJSON, importRef, goals, setGoals, userHeight, setUserHeight, waterGoalMl, setWaterGoalMl, garminMeta, setGarminMeta, garminSyncing, onSyncGarmin, apiHealth, T }) {
+function Ajustes({ theme, toggleTheme, exportJSON, importRef, onCloudSave, onCloudLoad, cloudBusy, goals, setGoals, userHeight, setUserHeight, waterGoalMl, setWaterGoalMl, garminMeta, setGarminMeta, garminSyncing, onSyncGarmin, apiHealth, T }) {
   const st = mkS(T);
   const [editG, setEG] = useState(false);
 
   const lastSyncText = garminMeta?.lastSyncAt
     ? new Date(garminMeta.lastSyncAt).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
     : "Nunca sincronizado";
+  const lastCronText = apiHealth?.lastCronSyncAt
+    ? new Date(apiHealth.lastCronSyncAt).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    : null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -3279,14 +3283,15 @@ function Ajustes({ theme, toggleTheme, exportJSON, importRef, goals, setGoals, u
               background: apiHealth?.garminConfigured ? `${T.green}22` : `${T.orange}22`,
               color: apiHealth?.garminConfigured ? T.green : T.orange,
             }}>
-              {apiHealth == null ? "Verificando..." : apiHealth.garminConfigured ? "● Conectado en Cloudflare" : "● Falta secreto GARMIN_API_KEY"}
+              {apiHealth == null ? "Verificando..." : apiHealth.garminConfigured ? "● Auto-sync cada 2h en Cloudflare" : "● Falta secreto GARMIN_API_KEY"}
             </span>
           }
         />
         <div style={{ fontSize: 13, color: T.muted, marginBottom: 14, lineHeight: 1.5 }}>
-          Sincroniza directo desde tu Worker sin abrir la terminal: sueño y etapas, HRV con baseline personal, pulso en reposo/mín/máx, Body Battery completo, estrés, pasos, calorías, intensidad, SpO2, respiración, hidratación, VO2 Max y actividades (fútbol, fuerza, running, etc.).
+          Sincronización automática cada <b>2 horas</b> en Cloudflare (sin terminal ni navegador abierto): sueño y etapas, HRV con baseline personal, pulso en reposo/mín/máx, Body Battery, estrés, pasos, calorías, intensidad, SpO2, respiración, hidratación, VO2 Max y actividades.
           <br />
-          Última sincronización: <b style={{ color: T.text }}>{lastSyncText}</b>
+          Último sync en este navegador: <b style={{ color: T.text }}>{lastSyncText}</b>
+          {lastCronText && <> · Último sync en Cloudflare: <b style={{ color: T.text }}>{lastCronText}</b></>}
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
           {[7, 14, 30, 90].map((d) => (
@@ -3299,19 +3304,28 @@ function Ajustes({ theme, toggleTheme, exportJSON, importRef, goals, setGoals, u
         <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: T.text, cursor: "pointer" }}>
           <input type="checkbox" checked={garminMeta?.autoSync !== false}
             onChange={(e) => setGarminMeta((p) => ({ ...p, autoSync: e.target.checked }))} />
-          Sincronizar automáticamente al abrir la app (si pasaron más de 20 min)
+          Actualizar automáticamente al abrir y cada 2 horas
         </label>
       </div>
 
       {/* Sistema y Respaldo */}
       <div style={st.card}>
-        <SH title="⚙️ Sistema, Perfil y Respaldo" />
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <SH title="⚙️ Sistema, Perfil y Respaldo en la nube" />
+        <div style={{ fontSize: 12, color: T.muted, marginBottom: 12, lineHeight: 1.5 }}>
+          ¿Tenías datos guardados en otro navegador o en <code>localhost:5173</code>? Presioná <b>Subir a la nube</b> allá y luego <b>Traer de la nube</b> acá para tener todo tu historial sincronizado en cualquier dispositivo.
+        </div>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
           <button onClick={toggleTheme} style={st.btnSm}>
             {theme === "dark" ? "☀️ Cambiar a Modo Claro" : "🌙 Cambiar a Modo Oscuro"}
           </button>
-          <button onClick={() => importRef.current?.click()} style={st.btnSm}>↑ Importar desde JSON</button>
-          <button onClick={exportJSON} style={st.btnSm}>↓ Exportar copia completa JSON</button>
+          <button type="button" disabled={cloudBusy} onClick={onCloudSave} style={{ ...st.btnSm, background: T.accentDim, color: T.accent, border: `1px solid ${T.accent}`, opacity: cloudBusy ? 0.6 : 1 }}>
+            ☁️ Subir datos a la nube
+          </button>
+          <button type="button" disabled={cloudBusy} onClick={onCloudLoad} style={{ ...st.btnSm, opacity: cloudBusy ? 0.6 : 1 }}>
+            ☁️ Traer datos de la nube
+          </button>
+          <button onClick={() => importRef.current?.click()} style={st.btnSm}>↑ Importar JSON</button>
+          <button onClick={exportJSON} style={st.btnSm}>↓ Exportar JSON</button>
           <div style={{ minWidth: 110 }}>
             <span style={st.lbl}>Altura (cm)</span>
             <input style={{ ...st.inp, padding: "7px 10px" }} type="number" value={userHeight}
@@ -3429,6 +3443,7 @@ export default function App() {
 
   const [regMenuOpen, setRegMenuOpen] = useState(false);
   const [garminSyncing, setGarminSyncing] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
   const [apiHealth, setApiHealth] = useState(null);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
@@ -3481,30 +3496,35 @@ export default function App() {
   }, []);
   useEffect(() => { lsSet("garminMeta", garminMeta, onStorageErr); }, [garminMeta, onStorageErr]);
 
-  // Garmin sync handler (non-destructive merge)
-  const handleSyncGarmin = useCallback(async (days = 14, silent = false) => {
+  const applyGarminPayload = useCallback((data) => {
+    setHL((prev) => mergeGarminDays(prev, data.days, DEFAULT_GOALS));
+    if (Array.isArray(data.activities)) {
+      setGarminActivities((prev) => mergeGarminActivities(prev, data.activities));
+    }
+    if (Array.isArray(data.runs) && data.runs.length > 0) {
+      setRuns((prev) => mergeGarminRuns(prev, data.runs, uid));
+    }
+    if (Array.isArray(data.biometrics) && data.biometrics.length > 0) {
+      setBios((prev) => mergeGarminBiometrics(prev, data.biometrics, userHeight, uid));
+    }
+    setGarminMeta((prev) => ({
+      ...prev,
+      lastSyncAt: data.syncedAt,
+      latestVo2Max: data.summary?.latestVo2Max || prev.latestVo2Max || null,
+    }));
+  }, [userHeight]);
+
+  // Garmin sync handler (live when user clicks, cached when automatic)
+  const handleSyncGarmin = useCallback(async (days = 14, silent = false, preferCache = false) => {
     if (garminSyncing) return;
     setGarminSyncing(true);
     try {
       const activitiesLimit = days >= 60 ? 80 : days >= 30 ? 50 : 35;
-      const data = await fetchGarminSync({ days, to: getLocalYYYYMMDD(), activitiesLimit });
+      const data = preferCache
+        ? await fetchGarminCached()
+        : await fetchGarminSync({ days, to: getLocalYYYYMMDD(), activitiesLimit });
 
-      setHL((prev) => mergeGarminDays(prev, data.days, DEFAULT_GOALS));
-      if (Array.isArray(data.activities)) {
-        setGarminActivities((prev) => mergeGarminActivities(prev, data.activities));
-      }
-      if (Array.isArray(data.runs) && data.runs.length > 0) {
-        setRuns((prev) => mergeGarminRuns(prev, data.runs, uid));
-      }
-      if (Array.isArray(data.biometrics) && data.biometrics.length > 0) {
-        setBios((prev) => mergeGarminBiometrics(prev, data.biometrics, userHeight, uid));
-      }
-
-      setGarminMeta((prev) => ({
-        ...prev,
-        lastSyncAt: data.syncedAt,
-        latestVo2Max: data.summary?.latestVo2Max || prev.latestVo2Max || null,
-      }));
+      applyGarminPayload(data);
 
       if (!silent) {
         showToast(
@@ -3518,9 +3538,9 @@ export default function App() {
     } finally {
       setGarminSyncing(false);
     }
-  }, [garminSyncing, userHeight, showToast]);
+  }, [garminSyncing, applyGarminPayload, showToast]);
 
-  // Check API health + auto-sync on app open if stale (> 20 min)
+  // Check API health + pull latest 2-hour Cloudflare Cron sync on open + repeat every 2 hours
   const autoSyncedRef = useRef(false);
   useEffect(() => {
     let active = true;
@@ -3530,19 +3550,87 @@ export default function App() {
         if (!active || !info) return;
         setApiHealth(info);
         if (info.garminConfigured && !autoSyncedRef.current && garminMeta?.autoSync !== false) {
-          const last = garminMeta?.lastSyncAt ? new Date(garminMeta.lastSyncAt).getTime() : 0;
-          const staleMs = 20 * 60 * 1000;
-          if (!last || Date.now() - last > staleMs) {
-            autoSyncedRef.current = true;
-            handleSyncGarmin(14, true);
-          }
+          autoSyncedRef.current = true;
+          handleSyncGarmin(14, true, true);
         }
       })
       .catch(() => {
         if (active) setApiHealth({ ok: false, garminConfigured: false });
       });
-    return () => { active = false; };
+
+    const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+    const iv = setInterval(() => {
+      if (garminMeta?.autoSync !== false) {
+        handleSyncGarmin(14, true, true);
+      }
+    }, TWO_HOURS_MS);
+
+    return () => {
+      active = false;
+      clearInterval(iv);
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const applyBackupObject = useCallback((d) => {
+    if (Array.isArray(d.healthLog)) setHL(d.healthLog);
+    if (Array.isArray(d.garminLog)) setHL((prev) => mergeGarminDays(prev, d.garminLog, DEFAULT_GOALS));
+    if (Array.isArray(d.foodLog)) setFL(d.foodLog);
+    if (Array.isArray(d.nutritionDB)) setDb(d.nutritionDB);
+    if (Array.isArray(d.strengthLog)) setStr(d.strengthLog);
+    if (Array.isArray(d.hevySets)) setHevySets(d.hevySets);
+    if (Array.isArray(d.runs)) setRuns(d.runs);
+    if (Array.isArray(d.biometrics)) setBios(d.biometrics);
+    if (Array.isArray(d.shoes)) setShoes(d.shoes);
+    if (Array.isArray(d.garminActivities)) setGarminActivities(d.garminActivities);
+    if (d.goals && typeof d.goals === "object") setGoals(d.goals);
+    if (typeof d.program === "string") setProg(d.program);
+    if (d.weeklyPlans && typeof d.weeklyPlans === "object") setPlans(d.weeklyPlans);
+    if (d.projects && typeof d.projects === "object") setProjs(d.projects);
+    if (typeof d.runGoal === "number") setRunGoal(d.runGoal);
+    if (typeof d.targetTime === "string") setTargetTime(d.targetTime);
+    if (typeof d.userHeight === "number") setUserHeight(d.userHeight);
+    if (typeof d.waterGoalMl === "number") setWaterGoalMl(d.waterGoalMl);
+  }, []);
+
+  const buildBackupPayload = useCallback(() => ({
+    healthLog, foodLog, nutritionDB: db, strengthLog: strLog, hevySets,
+    runs, biometrics: bios, shoes, garminActivities, garminMeta,
+    goals, program, weeklyPlans: plans, projects, runGoal, targetTime, userHeight, waterGoalMl,
+    exportedAt: new Date().toISOString(),
+  }), [healthLog, foodLog, db, strLog, hevySets, runs, bios, shoes, garminActivities, garminMeta, goals, program, plans, projects, runGoal, targetTime, userHeight, waterGoalMl]);
+
+  const handleCloudSave = useCallback(async () => {
+    setCloudBusy(true);
+    try {
+      const res = await fetch("/api/backup", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildBackupPayload()),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      showToast("☁️ Respaldo guardado en la nube correctamente");
+    } catch (err) {
+      showToast(`❌ ${err.message}`, true);
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [buildBackupPayload, showToast]);
+
+  const handleCloudLoad = useCallback(async () => {
+    setCloudBusy(true);
+    try {
+      const res = await fetch("/api/backup", { method: "GET" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !data.backup) throw new Error(data?.error || `HTTP ${res.status}`);
+      applyBackupObject(data.backup);
+      showToast("☁️ Datos restaurados desde la nube");
+    } catch (err) {
+      showToast(`❌ ${err.message}`, true);
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [applyBackupObject, showToast]);
 
   const importRef = useRef(null);
   const handleImport = useCallback((e) => {
@@ -3552,24 +3640,7 @@ export default function App() {
     reader.onload = (evt) => {
       try {
         const d = JSON.parse(evt.target.result);
-        if (Array.isArray(d.healthLog)) setHL(d.healthLog);
-        if (Array.isArray(d.garminLog)) setHL((prev) => mergeGarminDays(prev, d.garminLog, DEFAULT_GOALS));
-        if (Array.isArray(d.foodLog)) setFL(d.foodLog);
-        if (Array.isArray(d.nutritionDB)) setDb(d.nutritionDB);
-        if (Array.isArray(d.strengthLog)) setStr(d.strengthLog);
-        if (Array.isArray(d.hevySets)) setHevySets(d.hevySets);
-        if (Array.isArray(d.runs)) setRuns(d.runs);
-        if (Array.isArray(d.biometrics)) setBios(d.biometrics);
-        if (Array.isArray(d.shoes)) setShoes(d.shoes);
-        if (Array.isArray(d.garminActivities)) setGarminActivities(d.garminActivities);
-        if (d.goals && typeof d.goals === "object") setGoals(d.goals);
-        if (typeof d.program === "string") setProg(d.program);
-        if (d.weeklyPlans && typeof d.weeklyPlans === "object") setPlans(d.weeklyPlans);
-        if (d.projects && typeof d.projects === "object") setProjs(d.projects);
-        if (typeof d.runGoal === "number") setRunGoal(d.runGoal);
-        if (typeof d.targetTime === "string") setTargetTime(d.targetTime);
-        if (typeof d.userHeight === "number") setUserHeight(d.userHeight);
-        if (typeof d.waterGoalMl === "number") setWaterGoalMl(d.waterGoalMl);
+        applyBackupObject(d);
         showToast("✅ Importación exitosa");
       } catch (err) {
         showToast("❌ JSON inválido: " + err.message, true);
@@ -3577,20 +3648,15 @@ export default function App() {
     };
     reader.readAsText(file);
     e.target.value = "";
-  }, [showToast]);
+  }, [applyBackupObject, showToast]);
 
   const exportJSON = useCallback(() => {
-    const data = {
-      healthLog, foodLog, nutritionDB: db, strengthLog: strLog, hevySets,
-      runs, biometrics: bios, shoes, garminActivities, garminMeta,
-      goals, program, weeklyPlans: plans, projects, runGoal, targetTime, userHeight, waterGoalMl,
-      exportedAt: new Date().toISOString(),
-    };
+    const data = buildBackupPayload();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     a.download = `aristeia_v7_${today}.json`;
     a.click();
-  }, [healthLog, foodLog, db, strLog, hevySets, runs, bios, shoes, garminActivities, garminMeta, goals, program, plans, projects, runGoal, targetTime, userHeight, waterGoalMl, today]);
+  }, [buildBackupPayload, today]);
 
   const getDayData = useCallback((date) => {
     const h = healthLog.find((d) => d.date === date) || {};
@@ -3805,6 +3871,7 @@ export default function App() {
               {tab === "ajustes" && (
                 <Ajustes
                   theme={theme} toggleTheme={toggleTheme} exportJSON={exportJSON} importRef={importRef}
+                  onCloudSave={handleCloudSave} onCloudLoad={handleCloudLoad} cloudBusy={cloudBusy}
                   goals={goals} setGoals={setGoals} userHeight={userHeight} setUserHeight={setUserHeight}
                   waterGoalMl={waterGoalMl} setWaterGoalMl={setWaterGoalMl}
                   garminMeta={garminMeta} setGarminMeta={setGarminMeta} garminSyncing={garminSyncing}

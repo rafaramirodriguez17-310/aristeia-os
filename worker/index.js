@@ -510,17 +510,110 @@ async function syncGarminData(apiKey, fromStr, toStr, activitiesLimit) {
   };
 }
 
+function getHondurasYYYYMMDD() {
+  // Honduras is UTC-6 year-round (no DST)
+  const d = new Date(Date.now() - 6 * 3600 * 1000);
+  return d.toISOString().split("T")[0];
+}
+
 export default {
-  async fetch(request, env) {
+  async scheduled(controller, env, ctx) {
+    if (!env.GARMIN_API_KEY) {
+      console.error(JSON.stringify({ message: "scheduled sync skipped: missing GARMIN_API_KEY" }));
+      return;
+    }
+
+    const work = (async () => {
+      try {
+        const toStr = getHondurasYYYYMMDD();
+        const fromStr = addDays(toStr, -13);
+        console.log(
+          JSON.stringify({
+            message: "scheduled garmin sync started",
+            cron: controller.cron,
+            from: fromStr,
+            to: toStr,
+          })
+        );
+        const payload = await syncGarminData(env.GARMIN_API_KEY, fromStr, toStr, 40);
+        payload.source = "cron";
+        if (env.ARISTEIA_KV) {
+          await env.ARISTEIA_KV.put("garmin:latest", JSON.stringify(payload));
+        }
+        console.log(
+          JSON.stringify({
+            message: "scheduled garmin sync completed",
+            summary: payload.summary,
+          })
+        );
+      } catch (err) {
+        console.error(
+          JSON.stringify({
+            message: "scheduled garmin sync failed",
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    })();
+
+    ctx.waitUntil(work);
+  },
+
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/health") {
+      let lastCronSyncAt = null;
+      let hasCloudBackup = false;
+      if (env.ARISTEIA_KV) {
+        try {
+          const [cached, backupMeta] = await Promise.all([
+            env.ARISTEIA_KV.get("garmin:latest", "json"),
+            env.ARISTEIA_KV.get("user:backup:meta", "json"),
+          ]);
+          lastCronSyncAt = cached?.syncedAt || null;
+          hasCloudBackup = Boolean(backupMeta?.updatedAt);
+        } catch {
+          // ignore KV read issues on health check
+        }
+      }
       return jsonResponse({
         ok: true,
         service: "aristeia-os",
         garminConfigured: Boolean(env.GARMIN_API_KEY),
+        kvConfigured: Boolean(env.ARISTEIA_KV),
+        cronSchedule: "0 */2 * * *",
+        lastCronSyncAt,
+        hasCloudBackup,
         timestamp: new Date().toISOString(),
       });
+    }
+
+    if (url.pathname === "/api/garmin/cached") {
+      if (env.ARISTEIA_KV) {
+        const cached = await env.ARISTEIA_KV.get("garmin:latest", "json");
+        if (cached?.ok) {
+          return jsonResponse({ ...cached, fromCache: true }, 200);
+        }
+      }
+      // Fallback to live 14-day sync if KV cache is empty
+      if (!env.GARMIN_API_KEY) {
+        return jsonResponse({ ok: false, error: "Falta configurar GARMIN_API_KEY." }, 500);
+      }
+      try {
+        const toStr = getHondurasYYYYMMDD();
+        const fromStr = addDays(toStr, -13);
+        const payload = await syncGarminData(env.GARMIN_API_KEY, fromStr, toStr, 40);
+        if (env.ARISTEIA_KV) {
+          ctx.waitUntil(env.ARISTEIA_KV.put("garmin:latest", JSON.stringify(payload)));
+        }
+        return jsonResponse({ ...payload, fromCache: false }, 200);
+      } catch (err) {
+        return jsonResponse(
+          { ok: false, error: err instanceof Error ? err.message : "Error sincronizando Garmin" },
+          502
+        );
+      }
     }
 
     if (url.pathname === "/api/garmin/sync") {
@@ -535,14 +628,13 @@ export default {
       }
 
       try {
-        const now = new Date();
         const toParam = url.searchParams.get("to");
         const fromParam = url.searchParams.get("from");
         const daysParam = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 14));
         const activitiesLimit = Math.min(100, Math.max(5, Number(url.searchParams.get("activitiesLimit")) || 40));
 
         const dateRe = /^\d{4}-\d{2}-\d{2}$/;
-        const toStr = toParam && dateRe.test(toParam) ? toParam : fmtDate(now);
+        const toStr = toParam && dateRe.test(toParam) ? toParam : getHondurasYYYYMMDD();
         const fromStr =
           fromParam && dateRe.test(fromParam)
             ? fromParam
@@ -563,6 +655,10 @@ export default {
           toStr,
           activitiesLimit
         );
+
+        if (env.ARISTEIA_KV && daysParam <= 30) {
+          ctx.waitUntil(env.ARISTEIA_KV.put("garmin:latest", JSON.stringify(payload)));
+        }
 
         console.log(
           JSON.stringify({
@@ -587,6 +683,49 @@ export default {
           502
         );
       }
+    }
+
+    if (url.pathname === "/api/backup") {
+      if (!env.ARISTEIA_KV) {
+        return jsonResponse({ ok: false, error: "Almacenamiento en la nube no configurado." }, 500);
+      }
+      if (request.method === "GET") {
+        const raw = await env.ARISTEIA_KV.get("user:backup:data", "json");
+        if (!raw) {
+          return jsonResponse({ ok: false, error: "Aún no hay ningún respaldo guardado en la nube." }, 404);
+        }
+        return jsonResponse({ ok: true, backup: raw }, 200);
+      }
+      if (request.method === "PUT" || request.method === "POST") {
+        try {
+          const body = await request.json();
+          if (!body || typeof body !== "object") {
+            return jsonResponse({ ok: false, error: "Payload inválido" }, 400);
+          }
+          const updatedAt = new Date().toISOString();
+          const saved = { ...body, cloudSavedAt: updatedAt };
+          await Promise.all([
+            env.ARISTEIA_KV.put("user:backup:data", JSON.stringify(saved)),
+            env.ARISTEIA_KV.put(
+              "user:backup:meta",
+              JSON.stringify({
+                updatedAt,
+                healthDays: Array.isArray(body.healthLog) ? body.healthLog.length : 0,
+                foodEntries: Array.isArray(body.foodLog) ? body.foodLog.length : 0,
+                hevySets: Array.isArray(body.hevySets) ? body.hevySets.length : 0,
+                biosCount: Array.isArray(body.biometrics) ? body.biometrics.length : 0,
+              })
+            ),
+          ]);
+          return jsonResponse({ ok: true, updatedAt }, 200);
+        } catch (err) {
+          return jsonResponse(
+            { ok: false, error: err instanceof Error ? err.message : "Error guardando respaldo" },
+            400
+          );
+        }
+      }
+      return jsonResponse({ ok: false, error: "Method Not Allowed" }, 405);
     }
 
     // Serve Vite SPA static assets
