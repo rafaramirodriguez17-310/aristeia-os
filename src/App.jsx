@@ -5,7 +5,7 @@ import {
 } from "recharts";
 import {
   Home, Pencil, BarChart3, Calendar, Utensils, Scale, Moon, Dumbbell, Activity,
-  Settings, ChevronLeft, ChevronRight, Copy, Check, RefreshCw, Download, FileText, X
+  Settings, ChevronLeft, ChevronRight, Copy, Check, RefreshCw, Download, FileText, X, Target
 } from "lucide-react";
 import {
   calcPersonalizedRecovery,
@@ -18,6 +18,16 @@ import {
 } from "./garminSync.js";
 import { buildCoachAnalysis } from "./coachEngine.js";
 import { buildFullBriefing } from "./briefingExport.js";
+import PlanRecompTab from "./PlanTab.jsx";
+import {
+  DEFAULT_RECOMP_PLAN,
+  RECOMP_WEEKLY_SPLIT,
+  PLAN_HABITS,
+  getEffectiveDayGoals,
+  getPlanWeekInfo,
+  countWeeklyBicepsSets,
+  evaluatePlanAlerts,
+} from "./planEngine.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DESIGN TOKENS (WHOOP DARK + CLEAN LIGHT)
@@ -97,6 +107,7 @@ const DeleteIcon = ({ color }) => (
 // STATIC DATA & HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
 const PLANS = {
+  Recomposición: { ...RECOMP_WEEKLY_SPLIT },
   Hipertrofia: { Lun: "Pecho + Tríceps", Mar: "Espalda + Bíceps", Mié: "Piernas + Glúteos", Jue: "Hombros + Core", Vie: "Upper Compuesto", Sáb: "Piernas + Cardio", Dom: "🔋 Descanso" },
   Fuerza: { Lun: "Squat Heavy", Mar: "Press Banca Heavy", Mié: "Descanso activo", Jue: "Peso Muerto", Vie: "OHP + Accesorios", Sáb: "Cardio LISS", Dom: "🔋 Descanso" },
   Definición: { Lun: "Full Body A", Mar: "HIIT 30min", Mié: "Full Body B", Jue: "LISS 45min", Vie: "Full Body C + Cardio", Sáb: "HIIT 30min", Dom: "🔋 Descanso" },
@@ -294,6 +305,7 @@ const NAV_GROUPS = [
   {
     label: "Progreso",
     items: [
+      { id: "plan", icon: Target, label: "Plan 12 sem" },
       { id: "recap", icon: BarChart3, label: "Resumen semanal" },
       { id: "calendario", icon: Calendar, label: "Calendario" }
     ]
@@ -1516,7 +1528,7 @@ function InteractiveCoachCard({ C, coach, vo2Val, isToday, onOpenBriefing, T }) 
 }
 
 function DashboardWhoop(props) {
-  const { activeDayData: d, last7, goals, setTab, activeDate, today, garminActivities, latestVo2Max, waterGoalMl, onAdjustWater, db = [], onQuickAddFood, bios = [], userHeight, onQuickLogWeight, onOpenBriefing, T } = props;
+  const { activeDayData: d, last7, allDayData = [], goals, setTab, activeDate, today, garminActivities, latestVo2Max, waterGoalMl, onAdjustWater, db = [], onQuickAddFood, bios = [], userHeight, onQuickLogWeight, onOpenBriefing, planConfig, planLogs = {}, hevySets = [], strLog = [], T } = props;
   const [detail, setDetail] = useState(false);
   const C = {
     card: T.card, tx: T.text, mu: T.muted, bd: T.border, font: T.font,
@@ -1539,6 +1551,24 @@ function DashboardWhoop(props) {
   const dayActivities = useMemo(
     () => (garminActivities || []).filter((a) => a.date === activeDate),
     [garminActivities, activeDate]
+  );
+
+  const planWeekInfo = useMemo(() => getPlanWeekInfo(activeDate, planConfig), [activeDate, planConfig]);
+  const planWeekDays = useMemo(
+    () => allDayData.filter((x) => x.date >= planWeekInfo.weekStart && x.date <= planWeekInfo.weekEnd),
+    [allDayData, planWeekInfo.weekStart, planWeekInfo.weekEnd]
+  );
+  const planBiceps = useMemo(
+    () => countWeeklyBicepsSets(hevySets, strLog, planWeekInfo.weekStart, planWeekInfo.weekEnd),
+    [hevySets, strLog, planWeekInfo.weekStart, planWeekInfo.weekEnd]
+  );
+  const planGuardrails = useMemo(
+    () => evaluatePlanAlerts({ day: d, weekDays: planWeekDays, today, dayGoals: goals, bicepsInfo: planBiceps, weekInfo: planWeekInfo, planConfig }),
+    [d, planWeekDays, today, goals, planBiceps, planWeekInfo, planConfig]
+  );
+  const habitsDoneToday = useMemo(
+    () => PLAN_HABITS.filter((h) => Boolean(planLogs?.[activeDate]?.habits?.[h.id])).length,
+    [planLogs, activeDate]
   );
 
   const latestWeightKg = useMemo(() => {
@@ -1590,6 +1620,48 @@ function DashboardWhoop(props) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* 0. BARRA COMPACTA DEL PLAN DE 12 SEMANAS */}
+      {planConfig && (
+        <div
+          onClick={() => setTab("plan")}
+          style={{
+            background: C.card, border: `1px solid ${planWeekInfo.isDeload ? `${C.mid}77` : C.bd}`,
+            borderRadius: 14, padding: "12px 16px", cursor: "pointer",
+            display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <span style={{
+              fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 999,
+              background: T.accentDim, color: T.accent, border: `1px solid ${T.accent}55`,
+            }}>
+              {planWeekInfo.weekNum > 0 ? `Bloque ${planWeekInfo.blockNum} · ${planWeekInfo.blockName} · Sem ${planWeekInfo.weekNum}/12` : planWeekInfo.blockName}
+            </span>
+            {planWeekInfo.isDeload && (
+              <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 999, background: `${C.mid}22`, color: C.mid }}>
+                ⚡ Descarga
+              </span>
+            )}
+            <span style={{ fontSize: 12, color: C.mu, fontVariantNumeric: "tabular-nums" }}>
+              <b style={{ color: C.tx }}>{goals.dayTypeLabel || "Meta"}:</b> {nf(goals.cal)} kcal · {goals.p}P · {goals.c}C · {goals.g}G
+            </span>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+            <span style={{ color: C.mu }}>Hábitos <b style={{ color: habitsDoneToday >= 6 ? C.ok : C.tx }}>{habitsDoneToday}/{PLAN_HABITS.length}</b></span>
+            <span style={{ color: C.mu }}>Bíceps <b style={{ color: planBiceps.total >= 12 ? C.ok : T.blue }}>{planBiceps.total}/12–14</b></span>
+            {planGuardrails.alerts.length > 0 ? (
+              <span style={{ fontSize: 11, fontWeight: 700, color: C.mid, background: `${C.mid}1F`, padding: "3px 8px", borderRadius: 999 }}>
+                ⚠ {planGuardrails.alerts.length} alerta{planGuardrails.alerts.length > 1 ? "s" : ""}
+              </span>
+            ) : (
+              <span style={{ fontSize: 11, fontWeight: 700, color: C.ok }}>✓ Guardrails OK</span>
+            )}
+            <span style={{ fontSize: 12, fontWeight: 700, color: T.accent }}>Plan 12 sem →</span>
+          </div>
+        </div>
+      )}
+
       {/* 1. 3 HERO RINGS CENTRADOS: RECUPERACIÓN · BATERÍA EN VIVO · SUEÑO */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
         <WhCard C={C} icon="heart" title="Recuperación" style={{ textAlign: "center" }}>
@@ -1933,7 +2005,7 @@ function Dashboard({ activeDayData, weekData = [], last7 = [], goals, program, p
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB: RECAP (CORREGIDO: EXCLUYE HOY DE INGESTA/GASTO/MACROS PARCIALES)
 // ─────────────────────────────────────────────────────────────────────────────
-function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, onOpenBriefing, T }) {
+function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, onOpenBriefing, planConfig, T }) {
   const st = mkS(T);
   const [expanded, setExpanded] = useState(new Set());
   const [selectedMonth, setSelectedMonth] = useState("all");
@@ -1966,6 +2038,7 @@ function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, 
         groups[wk] = {
           week: wk,
           days: [],
+          closedDays: 0,
           calInSum: 0, calInDays: 0,
           calOutSum: 0, calOutDays: 0,
           pSum: 0, cSum: 0, gSum: 0, macroDays: 0,
@@ -1985,6 +2058,7 @@ function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, 
 
       // Exclude today from partial-day intake/burn/macros averages
       if (!isToday) {
+        if (d.date < today) groups[wk].closedDays++;
         if (d.calIn > 0) {
           groups[wk].calInSum += d.calIn;
           groups[wk].calInDays++;
@@ -2031,12 +2105,16 @@ function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, 
           calIn: avgCalIn,
           calOut: avgCalOut,
           balance: avgCalIn > 0 && avgCalOut > 0 ? avgCalIn - avgCalOut : null,
+          balanceReliable: g.closedDays === 0 ? true : g.calInDays >= g.closedDays,
+          foodDays: g.calInDays,
+          closedDays: g.closedDays,
+          planInfo: getPlanWeekInfo(g.week, planConfig),
           p: g.macroDays ? g.pSum / g.macroDays : 0,
           c: g.macroDays ? g.cSum / g.macroDays : 0,
           g: g.macroDays ? g.gSum / g.macroDays : 0,
         };
       });
-  }, [allDayData, bios, today]);
+  }, [allDayData, bios, today, planConfig]);
 
   const availableMonths = useMemo(() => {
     const m = new Set(weeklyStats.map((w) => w.week.slice(0, 7)));
@@ -2045,6 +2123,7 @@ function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, 
 
   const filteredStats = useMemo(() => {
     if (selectedMonth === "all") return weeklyStats;
+    if (selectedMonth === "plan12") return weeklyStats.filter((w) => w.planInfo?.inPlan);
     return weeklyStats.filter((w) => w.week.startsWith(selectedMonth));
   }, [weeklyStats, selectedMonth]);
 
@@ -2185,6 +2264,7 @@ function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, 
         <div style={{ padding: "16px 18px", display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 16, borderBottom: `1px solid ${T.border}` }}>
           <div style={{ display: "flex", gap: 8, overflowX: "auto", flex: 1 }}>
             <button onClick={() => setSelectedMonth("all")} style={st.ghost(selectedMonth === "all")}>Todos</button>
+            <button onClick={() => setSelectedMonth("plan12")} style={st.ghost(selectedMonth === "plan12")}>🎯 Plan 12 sem</button>
             {availableMonths.map((m) => (
               <button key={m} onClick={() => setSelectedMonth(m)} style={st.ghost(selectedMonth === m)}>
                 {fmtMonth(m)}
@@ -2239,10 +2319,24 @@ function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, 
                 return (
                   <React.Fragment key={w.week}>
                     <tr onClick={() => toggle(w.week)} style={{ borderBottom: `1px solid ${T.border}`, background: isOpen ? T.card3 : "transparent", cursor: "pointer", transition: "background 0.2s" }}>
-                      <td style={{ padding: "12px 12px", textAlign: "left", fontWeight: 600, color: T.accent }}>{isOpen ? "▼" : "▶"} {fmtWeek(w.week)}</td>
+                      <td style={{ padding: "12px 12px", textAlign: "left", fontWeight: 600, color: T.accent, whiteSpace: "nowrap" }}>
+                        {isOpen ? "▼" : "▶"} {fmtWeek(w.week)}
+                        {w.planInfo?.shortTag && (
+                          <span style={{
+                            marginLeft: 8, fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 999,
+                            background: w.planInfo.isDeload ? `${T.orange}22` : T.accentDim,
+                            color: w.planInfo.isDeload ? T.orange : T.accent,
+                          }}>
+                            {w.planInfo.shortTag}
+                          </span>
+                        )}
+                      </td>
                       {activeCols.map((c) => (
                         <td key={c.id} style={{ padding: "12px 8px", textAlign: c.id === "focus" ? "left" : "right", color: c.colorFn ? c.colorFn(w[c.id]) : c.color, fontWeight: 600, fontVariantNumeric: "tabular-nums", whiteSpace: c.id === "sleep" ? "nowrap" : "normal" }}>
                           {c.isDaily ? "—" : c.fmt(w[c.id])}
+                          {c.id === "balance" && w.balance != null && !w.balanceReliable && (
+                            <span title={`Balance parcial: solo ${w.foodDays}/${w.closedDays} días cerrados con comidas`} style={{ color: T.orange, marginLeft: 4, fontSize: 11 }}>⚠</span>
+                          )}
                         </td>
                       ))}
                       <td></td>
@@ -4150,6 +4244,10 @@ export default function App() {
   const [waterGoalMl, setWaterGoalMl] = useState(() => lsGet("waterGoalMl", 3000));
   const [garminActivities, setGarminActivities] = useState(() => lsGet("garminActivities", []));
   const [garminMeta, setGarminMeta] = useState(() => lsGet("garminMeta", { lastSyncAt: null, latestVo2Max: null, autoSync: true }));
+  const [planConfig, setPlanConfig] = useState(() => lsGet("planConfig", DEFAULT_RECOMP_PLAN));
+  const [planLogs, setPlanLogs] = useState(() => lsGet("planLogs", {}));
+  const [planMeasurements, setPlanMeasurements] = useState(() => lsGet("planMeasurements", []));
+  const [planWeekNotes, setPlanWeekNotes] = useState(() => lsGet("planWeekNotes", {}));
 
   const [regMenuOpen, setRegMenuOpen] = useState(false);
   const [briefingOpen, setBriefingOpen] = useState(false);
@@ -4188,6 +4286,16 @@ export default function App() {
   useEffect(() => { lsSet("height", userHeight, onStorageErr); }, [userHeight, onStorageErr]);
   useEffect(() => { lsSet("waterGoalMl", waterGoalMl, onStorageErr); }, [waterGoalMl, onStorageErr]);
   useEffect(() => { lsSet("garminActivities", garminActivities, onStorageErr); }, [garminActivities, onStorageErr]);
+  useEffect(() => { lsSet("planConfig", planConfig, onStorageErr); }, [planConfig, onStorageErr]);
+  useEffect(() => { lsSet("planLogs", planLogs, onStorageErr); }, [planLogs, onStorageErr]);
+  useEffect(() => { lsSet("planMeasurements", planMeasurements, onStorageErr); }, [planMeasurements, onStorageErr]);
+  useEffect(() => { lsSet("planWeekNotes", planWeekNotes, onStorageErr); }, [planWeekNotes, onStorageErr]);
+
+  const handleApplyRecompSplit = useCallback(() => {
+    setPlans((prev) => ({ ...prev, Recomposición: { ...RECOMP_WEEKLY_SPLIT } }));
+    setProg("Recomposición");
+    showToast("✅ Rutina fija de Recomposición (Lun–Vie) aplicada");
+  }, [showToast]);
 
   const handleQuickAddFood = useCallback((date, item) => {
     if (!item) return;
@@ -4324,14 +4432,19 @@ export default function App() {
     if (typeof d.targetTime === "string") setTargetTime(d.targetTime);
     if (typeof d.userHeight === "number") setUserHeight(d.userHeight);
     if (typeof d.waterGoalMl === "number") setWaterGoalMl(d.waterGoalMl);
+    if (d.planConfig && typeof d.planConfig === "object") setPlanConfig(d.planConfig);
+    if (d.planLogs && typeof d.planLogs === "object") setPlanLogs(d.planLogs);
+    if (Array.isArray(d.planMeasurements)) setPlanMeasurements(d.planMeasurements);
+    if (d.planWeekNotes && typeof d.planWeekNotes === "object") setPlanWeekNotes(d.planWeekNotes);
   }, []);
 
   const buildBackupPayload = useCallback(() => ({
     healthLog, foodLog, nutritionDB: db, strengthLog: strLog, hevySets,
     runs, biometrics: bios, shoes, garminActivities, garminMeta,
     goals, program, weeklyPlans: plans, projects, runGoal, targetTime, userHeight, waterGoalMl,
+    planConfig, planLogs, planMeasurements, planWeekNotes,
     exportedAt: new Date().toISOString(),
-  }), [healthLog, foodLog, db, strLog, hevySets, runs, bios, shoes, garminActivities, garminMeta, goals, program, plans, projects, runGoal, targetTime, userHeight, waterGoalMl]);
+  }), [healthLog, foodLog, db, strLog, hevySets, runs, bios, shoes, garminActivities, garminMeta, goals, program, plans, projects, runGoal, targetTime, userHeight, waterGoalMl, planConfig, planLogs, planMeasurements, planWeekNotes]);
 
   const handleCloudSave = useCallback(async () => {
     setCloudBusy(true);
@@ -4436,6 +4549,7 @@ export default function App() {
   }, [healthLog, foodLog, today, activeDate]);
 
   const activeDayData = useMemo(() => getDayData(activeDate), [getDayData, activeDate]);
+  const effectiveGoals = useMemo(() => getEffectiveDayGoals(activeDate, goals, planConfig), [activeDate, goals, planConfig]);
   const weekData = useMemo(() => allDates.filter((d) => d <= activeDate).slice(0, 14).map((d) => getDayData(d)), [allDates, activeDate, getDayData]);
   const last7 = useMemo(() => weekData.slice(0, 7).reverse(), [weekData]);
   const activeFood = useMemo(() => foodLog.filter((f) => f.date === activeDate), [foodLog, activeDate]);
@@ -4614,28 +4728,43 @@ export default function App() {
             <TabBoundary resetKey={tab}>
               {tab === "dashboard" && (
                 <DashboardWhoop
-                  activeDayData={activeDayData} weekData={weekData} last7={last7}
-                  goals={goals} program={program} plans={plans} setPlans={setPlans}
+                  activeDayData={activeDayData} weekData={weekData} last7={last7} allDayData={allDayData}
+                  goals={effectiveGoals} program={program} plans={plans} setPlans={setPlans}
                   setTab={setTab} activeDate={activeDate} today={today}
                   garminActivities={garminActivities} latestVo2Max={garminMeta?.latestVo2Max}
                   waterGoalMl={waterGoalMl} onAdjustWater={handleAdjustWater}
                   db={db} onQuickAddFood={handleQuickAddFood}
                   bios={bios} userHeight={userHeight} onQuickLogWeight={handleQuickLogWeight}
                   onOpenBriefing={() => setBriefingOpen(true)}
+                  planConfig={planConfig} planLogs={planLogs} hevySets={hevySets} strLog={strLog}
+                  T={T}
+                />
+              )}
+              {tab === "plan" && (
+                <PlanRecompTab
+                  planConfig={planConfig} setPlanConfig={setPlanConfig}
+                  planLogs={planLogs} setPlanLogs={setPlanLogs}
+                  planMeasurements={planMeasurements} setPlanMeasurements={setPlanMeasurements}
+                  planWeekNotes={planWeekNotes} setPlanWeekNotes={setPlanWeekNotes}
+                  activeDate={activeDate} today={today}
+                  activeDayData={activeDayData} allDayData={allDayData}
+                  bios={bios} hevySets={hevySets} strLog={strLog}
+                  fallbackGoals={goals} onApplyRecompSplit={handleApplyRecompSplit}
+                  onOpenBriefing={() => setBriefingOpen(true)} showToast={showToast}
                   T={T}
                 />
               )}
               {tab === "daily" && (
-                <DailyData setBios={setBios} setHL={setHL} healthLog={healthLog} goals={goals} activeDate={activeDate} userHeight={userHeight} showToast={showToast} T={T} />
+                <DailyData setBios={setBios} setHL={setHL} healthLog={healthLog} goals={effectiveGoals} activeDate={activeDate} userHeight={userHeight} showToast={showToast} T={T} />
               )}
               {tab === "recap" && (
-                <Recap allDayData={allDayData} bios={bios} setHL={setHL} setBios={setBios} today={today} userHeight={userHeight} onOpenBriefing={() => setBriefingOpen(true)} T={T} />
+                <Recap allDayData={allDayData} bios={bios} setHL={setHL} setBios={setBios} today={today} userHeight={userHeight} onOpenBriefing={() => setBriefingOpen(true)} planConfig={planConfig} T={T} />
               )}
               {tab === "calendario" && (
                 <Calendario allDayData={allDayData} activeDate={activeDate} setActiveDate={setActiveDate} today={today} T={T} />
               )}
               {tab === "nutricion" && (
-                <Nutricion activeDayData={activeDayData} activeFood={activeFood} activeDate={activeDate} today={today} setFL={setFL} db={db} setDb={setDb} goals={goals} T={T} />
+                <Nutricion activeDayData={activeDayData} activeFood={activeFood} activeDate={activeDate} today={today} setFL={setFL} db={db} setDb={setDb} goals={effectiveGoals} T={T} />
               )}
               {tab === "fuerza" && (
                 <FuerzaHevy sets={hevySets} setSets={setHevySets} today={today} showToast={showToast} T={T} />
@@ -4672,6 +4801,7 @@ export default function App() {
           today, activeDate, allDayData, foodLog, bios, garminActivities,
           hevySets, strLog, runs, shoes, goals, waterGoalMl, userHeight,
           program, plans, runGoal, targetTime, garminMeta,
+          planConfig, planLogs, planMeasurements, planWeekNotes,
         }}
         showToast={showToast}
         T={T}

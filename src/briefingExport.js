@@ -1,4 +1,12 @@
 import { computeWhoopStrain } from "./coachEngine.js";
+import {
+  PLAN_HABITS,
+  getPlanWeekInfo,
+  getEffectiveDayGoals,
+  computeWeightTrendRule,
+  countWeeklyBicepsSets,
+  evaluatePlanAlerts,
+} from "./planEngine.js";
 
 const nf = (n) => (n == null || isNaN(n) ? "—" : Number(n).toLocaleString("en-US"));
 const f1 = (n) => (n == null || isNaN(n) ? "—" : Number(n).toFixed(1));
@@ -60,6 +68,10 @@ export function buildFullBriefing({
   runGoal = 10,
   targetTime = "45:00",
   garminMeta = {},
+  planConfig = null,
+  planLogs = {},
+  planMeasurements = [],
+  planWeekNotes = {},
 }) {
   const refDate = activeDate || today;
   const minDate = rangeDays > 0 ? addDays(refDate, -(rangeDays - 1)) : null;
@@ -113,24 +125,90 @@ export function buildFullBriefing({
   }
 
   const rangeLabel = rangeDays === 0 ? "Todo el historial" : `Últimos ${rangeDays} días (${minDate} a ${refDate})`;
+  const effGoals = getEffectiveDayGoals(refDate, goals, planConfig);
+  const weekInfo = getPlanWeekInfo(refDate, planConfig);
+  const weekDaysForActive = allDayData.filter((d) => d.date >= weekInfo.weekStart && d.date <= weekInfo.weekEnd);
+  const bicepsInfo = countWeeklyBicepsSets(hevySets, strLog, weekInfo.weekStart, weekInfo.weekEnd);
+  const weightRule = computeWeightTrendRule(bios, refDate);
+  const focusDay = allDayData.find((d) => d.date === refDate);
+  const guardrailsEval = evaluatePlanAlerts({
+    day: focusDay || { date: refDate },
+    weekDays: weekDaysForActive,
+    today,
+    dayGoals: effGoals,
+    bicepsInfo,
+    weekInfo,
+    planConfig,
+  });
+
   const lines = [];
 
   // ── 1. HEADER & PROFILE ───────────────────────────────────────────────────
   lines.push(`# ARISTEIA OS — Briefing Completo para Coach IA`);
   lines.push(`- **Generado:** ${new Date().toLocaleString("es-ES")}`);
   lines.push(`- **Período:** ${rangeLabel} (Día activo: ${refDate}${refDate === today ? " · Hoy" : ""})`);
+  if (planConfig) {
+    lines.push(`- **Plan activo:** ${planConfig.name} | **${weekInfo.weekNum > 0 ? `Semana ${weekInfo.weekNum}/${weekInfo.totalWeeks} · Bloque ${weekInfo.blockNum} (${weekInfo.blockName})${weekInfo.isDeload ? " · ⚡ DESCARGA" : ""}` : weekInfo.blockName}** (${weekInfo.progressPct}% avance)`);
+  }
   lines.push(`- **Último sync Garmin:** ${garminMeta?.lastSyncAt ? new Date(garminMeta.lastSyncAt).toLocaleString("es-ES") : "Sin registrar"}`);
   lines.push(`- **Perfil:** Estatura ${userHeight} cm${latestBio ? ` · Peso actual ${latestBio.weight.toFixed(1)} kg (${latestBio.date}${latestBio.imc ? `, IMC ${latestBio.imc}` : ""}${latestBio.fat ? `, Grasa ${latestBio.fat}%` : ""}${latestBio.muscle ? `, Músculo ${latestBio.muscle} kg` : ""})` : ""}`);
   if (garminMeta?.latestVo2Max?.value) {
     lines.push(`- **VO2 Max (Garmin):** ${garminMeta.latestVo2Max.value} ml/kg/min (medido ${garminMeta.latestVo2Max.date})`);
   }
-  lines.push(`- **Metas diarias:** ${nf(goals.cal)} kcal · Proteína ${goals.p}g${latestBio ? ` (${(goals.p / latestBio.weight).toFixed(1)} g/kg)` : ""} · Carbos ≤ ${goals.c}g · Grasas ${goals.g || 60}g · Agua ${(waterGoalMl / 1000).toFixed(2)} L`);
+  lines.push(`- **Metas del día (${effGoals.dayTypeLabel}):** ${nf(effGoals.cal)} kcal · Proteína ${effGoals.p}g${latestBio ? ` (${(effGoals.p / latestBio.weight).toFixed(1)} g/kg)` : ""} · Carbos ≤ ${effGoals.c}g · Grasas ${effGoals.g || 65}g · Agua ${(waterGoalMl / 1000).toFixed(2)} L`);
   lines.push(`- **Programa actual (${program}):** ${Object.entries(plans[program] || {}).map(([k, v]) => `${k}: ${v}`).join(" | ")}`);
   lines.push(`- **Meta Running:** ${runGoal} km en ${targetTime}`);
   lines.push("");
 
+  // ── 1B. PLAN 12 SEMANAS: REGLA 3 SEM, GUARDRAILS, BÍCEPS, HÁBITOS, MEDIDAS ─
+  if (planConfig) {
+    lines.push(`## 0. Seguimiento del Plan de 12 Semanas (${planConfig.name})`);
+    lines.push(`- **Regla de ajuste de peso (3 sem):** ${weightRule.headline} → ${weightRule.action}${weightRule.rolling7d ? ` (Media móvil 7d: ${weightRule.rolling7d.toFixed(1)} kg)` : ""}`);
+    lines.push(`- **Series directas de bíceps (Sem ${weekInfo.weekNum || "actual"}):** ${bicepsInfo.total} / 12–14 series${bicepsInfo.exercises.length ? ` (${bicepsInfo.exercises.map((e) => `${e.name}: ${e.sets}`).join(", ")})` : ""}`);
+    lines.push(`- **Alertas / Guardrails activos:** ${guardrailsEval.alerts.length ? guardrailsEval.alerts.map((a) => `${a.title}`).join(" | ") : "Ninguna (todo en regla)"}`);
+    lines.push(`- **Confiabilidad balance semanal:** ${guardrailsEval.balanceReliable ? "Confiable (sin días cerrados faltantes)" : `Parcial / no confiable (${guardrailsEval.missingFoodDaysCount} días cerrados sin registro de comida)`}`);
+
+    // Daily habits & check-ins in range
+    const logDates = Object.keys(planLogs || {}).filter((dt) => inRange(dt)).sort().reverse();
+    if (logDates.length > 0) {
+      lines.push(`### Hábitos diarios y Check-in (1–10) en el período (${logDates.length} días)`);
+      for (const dt of logDates) {
+        const lg = planLogs[dt] || {};
+        const doneList = PLAN_HABITS.filter((h) => lg.habits?.[h.id]).map((h) => h.short);
+        const scores = [
+          lg.energy ? `Energía ${lg.energy}/10` : null,
+          lg.hunger ? `Hambre ${lg.hunger}/10` : null,
+          lg.mood ? `Ánimo ${lg.mood}/10` : null,
+          lg.pain ? `Dolor ${lg.pain}/10` : null,
+        ].filter(Boolean).join(" · ");
+        lines.push(`- **${dt}:** Hábitos ${doneList.length}/${PLAN_HABITS.length} (${doneList.join(", ") || "ninguno"})${scores ? ` | ${scores}` : ""}${lg.note ? ` | Nota: "${lg.note}"` : ""}`);
+      }
+    }
+
+    // Sunday body measurements
+    if (planMeasurements.length > 0) {
+      lines.push(`### Medidas dominicales (pulgadas) y fotos (${planMeasurements.length} registros)`);
+      lines.push(`| Fecha | Semana | Cintura (in) | Brazo (in) | Muslo (in) | Foto |`);
+      lines.push(`| --- | --- | --- | --- | --- | --- |`);
+      for (const m of planMeasurements) {
+        const wi = getPlanWeekInfo(m.date, planConfig);
+        lines.push(`| ${m.date} | ${wi.shortTag || "—"} | ${m.waistIn ?? "—"} | ${m.armIn ?? "—"} | ${m.thighIn ?? "—"} | ${m.photoDone ? "Sí" : "No"} |`);
+      }
+    }
+
+    // Weekly notes
+    const noteEntries = Object.entries(planWeekNotes || {}).filter(([, txt]) => txt && txt.trim());
+    if (noteEntries.length > 0) {
+      lines.push(`### Notas semanales del plan`);
+      for (const [wk, txt] of noteEntries.sort((a, b) => b[0].localeCompare(a[0]))) {
+        const wi = getPlanWeekInfo(wk, planConfig);
+        lines.push(`- **${wi.shortTag || wk} (${wk}):** ${txt}`);
+      }
+    }
+    lines.push("");
+  }
+
   // ── 2. ACTIVE DAY / LIVE SNAPSHOT ─────────────────────────────────────────
-  const focusDay = allDayData.find((d) => d.date === refDate);
   if (focusDay) {
     const focusActs = actsByDate[refDate] || [];
     const strain = computeWhoopStrain(focusDay, focusActs);
