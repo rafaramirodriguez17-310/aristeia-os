@@ -5,7 +5,7 @@ import {
 } from "recharts";
 import {
   Home, Pencil, BarChart3, Calendar, Utensils, Scale, Moon, Dumbbell, Activity,
-  Settings, ChevronLeft, ChevronRight, Copy, Check, RefreshCw
+  Settings, ChevronLeft, ChevronRight, Copy, Check, RefreshCw, Download, FileText, X
 } from "lucide-react";
 import {
   calcPersonalizedRecovery,
@@ -17,6 +17,7 @@ import {
   fetchGarminCached,
 } from "./garminSync.js";
 import { buildCoachAnalysis } from "./coachEngine.js";
+import { buildFullBriefing } from "./briefingExport.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DESIGN TOKENS (WHOOP DARK + CLEAN LIGHT)
@@ -1169,7 +1170,206 @@ function WeightDashboardCard({ C, bios = [], activeDate, userHeight, onQuickLogW
   );
 }
 
-function InteractiveCoachCard({ C, coach, vo2Val, isToday, T }) {
+function BriefingModal({ open, onClose, payloadProps, showToast, T }) {
+  const [rangeDays, setRangeDays] = useState(14);
+  const [copied, setCopied] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+
+  const briefing = useMemo(() => {
+    if (!open) return { markdown: "", stats: {} };
+    return buildFullBriefing({ ...payloadProps, rangeDays });
+  }, [open, payloadProps, rangeDays]);
+
+  if (!open) return null;
+
+  const { markdown, stats } = briefing;
+  const kb = ((stats.chars || 0) / 1024).toFixed(1);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setCopied(true);
+      showToast("📋 Briefing completo copiado — pegalo aquí en Antigravity (Cmd+V)");
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = markdown;
+      ta.style.position = "fixed";
+      ta.style.left = "-999999px";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      try {
+        document.execCommand("copy");
+        setCopied(true);
+        showToast("📋 Briefing completo copiado — pegalo aquí en Antigravity (Cmd+V)");
+      } catch {
+        showToast("❌ No se pudo copiar al portapapeles. Usá el botón Descargar (.md).", true);
+      }
+      ta.remove();
+    }
+    setTimeout(() => setCopied(false), 2500);
+  };
+
+  const handleDownload = () => {
+    const suffix = rangeDays === 0 ? "todo" : `${rangeDays}d`;
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aristeia_briefing_${payloadProps.activeDate || payloadProps.today}_${suffix}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("⬇️ Archivo .md descargado — arrastralo o subilo al chat con tu Coach IA");
+  };
+
+  const rangeOptions = [
+    [7, "7 días"],
+    [14, "14 días (Rec.)"],
+    [30, "30 días"],
+    [0, "Todo el historial"],
+  ];
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: "fixed", inset: 0, zIndex: 300,
+        background: "rgba(3, 6, 14, 0.72)", backdropFilter: "blur(6px)",
+        display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: "100%", maxWidth: 660, maxHeight: "88vh", overflowY: "auto",
+          background: T.card, border: `1px solid ${T.border}`, borderRadius: 20,
+          padding: 24, color: T.text, fontFamily: T.font, boxShadow: T.shadow,
+          display: "flex", flexDirection: "column", gap: 16,
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 17, fontWeight: 700 }}>
+              <FileText size={18} color={T.accent} />
+              <span>Briefing completo para Coach IA</span>
+            </div>
+            <div style={{ fontSize: 12, color: T.muted, marginTop: 4, lineHeight: 1.5 }}>
+              Empaqueta <b>absolutamente todo</b> (Garmin + curva/eventos Body Battery + sueño y fases + HRV + comidas individuales + agua + peso + actividades con zonas FC + sesiones Hevy) listo para pegar o subir en Antigravity.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            style={{ background: T.card2, border: `1px solid ${T.border}`, color: T.muted, borderRadius: 8, padding: 6, cursor: "pointer", display: "inline-flex" }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Selector de período */}
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 8 }}>
+            Período a incluir
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 8 }}>
+            {rangeOptions.map(([val, label]) => {
+              const active = rangeDays === val;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setRangeDays(val)}
+                  style={{
+                    background: active ? T.accentDim : T.card2,
+                    color: active ? T.accent : T.text,
+                    border: `1px solid ${active ? T.accent : T.border}`,
+                    borderRadius: 10, padding: "9px 10px", fontSize: 12, fontWeight: 700,
+                    cursor: "pointer", fontFamily: T.font, transition: "all 0.15s",
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Qué se incluye exactamente */}
+        <div style={{ background: T.card2, border: `1px solid ${T.border}`, borderRadius: 12, padding: 14 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 10 }}>
+            Contenido verificado sin pérdidas · {kb} KB
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+            {[
+              `${stats.days || 0} días de telemetría`,
+              `${stats.foodEntries || 0} comidas detalladas`,
+              `${stats.weighIns || 0} pesajes`,
+              `${stats.garminActivities || 0} actividades Garmin`,
+              `${stats.hevySessions || 0} sesiones fuerza (${stats.hevySets || 0} series)`,
+              `${stats.runs || 0} carreras`,
+            ].map((txt) => (
+              <span key={txt} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: "4px 10px", color: T.text, fontWeight: 600 }}>
+                ✓ {txt}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Acciones principales */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+          <button
+            type="button"
+            onClick={handleCopy}
+            style={{
+              background: copied ? T.green : T.btn, color: T.btnt, border: "none",
+              borderRadius: 12, padding: "12px 16px", fontSize: 13, fontWeight: 700,
+              cursor: "pointer", fontFamily: T.font, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8,
+            }}
+          >
+            {copied ? <Check size={16} /> : <Copy size={16} />}
+            <span>{copied ? "¡Copiado! Pegalo en Antigravity" : "Copiar briefing completo"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownload}
+            style={{
+              background: T.card2, color: T.text, border: `1px solid ${T.border}`,
+              borderRadius: 12, padding: "12px 16px", fontSize: 13, fontWeight: 700,
+              cursor: "pointer", fontFamily: T.font, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8,
+            }}
+          >
+            <Download size={16} color={T.blue} />
+            <span>Descargar archivo (.md)</span>
+          </button>
+        </div>
+
+        {/* Vista previa opcional */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setShowPreview((v) => !v)}
+            style={{ background: "transparent", border: "none", color: T.muted, fontSize: 12, fontWeight: 600, cursor: "pointer", padding: 0, fontFamily: T.font }}
+          >
+            {showPreview ? "▲ Ocultar vista previa" : "▼ Ver vista previa del reporte"}
+          </button>
+          {showPreview && (
+            <pre style={{
+              marginTop: 10, maxHeight: 240, overflow: "auto", padding: 12,
+              background: T.bg, border: `1px solid ${T.border}`, borderRadius: 10,
+              fontSize: 11, lineHeight: 1.5, color: T.muted, whiteSpace: "pre-wrap", wordBreak: "break-word",
+            }}>
+              {markdown}
+            </pre>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function InteractiveCoachCard({ C, coach, vo2Val, isToday, onOpenBriefing, T }) {
   const [coachTab, setCoachTab] = useState("training");
   const [showMetricInfo, setShowMetricInfo] = useState(false);
 
@@ -1186,16 +1386,30 @@ function InteractiveCoachCard({ C, coach, vo2Val, isToday, T }) {
         </span>
       }
       right={
-        <button
-          type="button"
-          onClick={() => setShowMetricInfo((v) => !v)}
-          style={{
-            background: "transparent", border: `1px solid ${C.bd}`, color: C.mu,
-            borderRadius: 8, padding: "4px 10px", fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: C.font,
-          }}
-        >
-          {showMetricInfo ? "Ocultar cálculo" : "¿De dónde salen Strain y VO2?"}
-        </button>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {onOpenBriefing && (
+            <button
+              type="button"
+              onClick={onOpenBriefing}
+              style={{
+                background: `${T.accent}1F`, border: `1px solid ${T.accent}66`, color: T.accent,
+                borderRadius: 8, padding: "4px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: C.font,
+              }}
+            >
+              📋 Briefing IA
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowMetricInfo((v) => !v)}
+            style={{
+              background: "transparent", border: `1px solid ${C.bd}`, color: C.mu,
+              borderRadius: 8, padding: "4px 10px", fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: C.font,
+            }}
+          >
+            {showMetricInfo ? "Ocultar cálculo" : "¿De dónde salen Strain y VO2?"}
+          </button>
+        </div>
       }
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 20, flexWrap: "wrap" }}>
@@ -1302,7 +1516,7 @@ function InteractiveCoachCard({ C, coach, vo2Val, isToday, T }) {
 }
 
 function DashboardWhoop(props) {
-  const { activeDayData: d, last7, goals, setTab, activeDate, today, garminActivities, latestVo2Max, waterGoalMl, onAdjustWater, db = [], onQuickAddFood, bios = [], userHeight, onQuickLogWeight, T } = props;
+  const { activeDayData: d, last7, goals, setTab, activeDate, today, garminActivities, latestVo2Max, waterGoalMl, onAdjustWater, db = [], onQuickAddFood, bios = [], userHeight, onQuickLogWeight, onOpenBriefing, T } = props;
   const [detail, setDetail] = useState(false);
   const C = {
     card: T.card, tx: T.text, mu: T.muted, bd: T.border, font: T.font,
@@ -1413,7 +1627,7 @@ function DashboardWhoop(props) {
       </div>
 
       {/* 2. COACH INTERACTIVO + STRAIN EST. + VO2 MAX */}
-      <InteractiveCoachCard C={C} coach={coach} vo2Val={vo2Val} isToday={isToday} T={T} />
+      <InteractiveCoachCard C={C} coach={coach} vo2Val={vo2Val} isToday={isToday} onOpenBriefing={onOpenBriefing} T={T} />
 
       {/* 3. CURVA INTRADÍA REAL DE BATERÍA CORPORAL */}
       <BodyBatteryCurveCard C={C} d={d} isToday={isToday} T={T} />
@@ -1719,7 +1933,7 @@ function Dashboard({ activeDayData, weekData = [], last7 = [], goals, program, p
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB: RECAP (CORREGIDO: EXCLUYE HOY DE INGESTA/GASTO/MACROS PARCIALES)
 // ─────────────────────────────────────────────────────────────────────────────
-function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, T }) {
+function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, onOpenBriefing, T }) {
   const st = mkS(T);
   const [expanded, setExpanded] = useState(new Set());
   const [selectedMonth, setSelectedMonth] = useState("all");
@@ -1993,8 +2207,14 @@ function Recap({ allDayData = [], bios = [], setHL, setBios, today, userHeight, 
 
             <button onClick={handleCopy} style={{ ...st.btnSm, display: "flex", alignItems: "center", gap: 6, background: copyStatus === "copied" ? T.green : T.card3, color: copyStatus === "copied" ? T.btnt : T.text, transition: "all 0.2s" }}>
               {copyStatus === "copied" ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={1.5} />}
-              {copyStatus === "copied" ? "Copiado" : copyStatus === "error" ? "Error" : "Copiar resumen"}
+              {copyStatus === "copied" ? "Copiado" : copyStatus === "error" ? "Error" : "Copiar tabla"}
             </button>
+            {onOpenBriefing && (
+              <button type="button" onClick={onOpenBriefing} style={{ ...st.btnSm, display: "flex", alignItems: "center", gap: 6, background: T.accentDim, color: T.accent, border: `1px solid ${T.accent}` }}>
+                <FileText size={15} />
+                <span>Briefing completo IA</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -3932,6 +4152,7 @@ export default function App() {
   const [garminMeta, setGarminMeta] = useState(() => lsGet("garminMeta", { lastSyncAt: null, latestVo2Max: null, autoSync: true }));
 
   const [regMenuOpen, setRegMenuOpen] = useState(false);
+  const [briefingOpen, setBriefingOpen] = useState(false);
   const [garminSyncing, setGarminSyncing] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [apiHealth, setApiHealth] = useState(null);
@@ -4324,7 +4545,25 @@ export default function App() {
               )}
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 10, position: "relative" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, position: "relative", flexWrap: "wrap" }}>
+              {/* Botón de Briefing completo para Coach IA */}
+              <button
+                type="button"
+                onClick={() => setBriefingOpen(true)}
+                title="Copiar o descargar todos tus datos completos para tu Coach IA"
+                style={{
+                  ...st.btnSm,
+                  display: "inline-flex", alignItems: "center", gap: 7,
+                  padding: "9px 14px",
+                  background: T.accentDim,
+                  border: `1px solid ${T.accent}66`,
+                  color: T.accent,
+                }}
+              >
+                <FileText size={15} />
+                <span>Briefing IA</span>
+              </button>
+
               {/* Botón de Sync directo con Garmin Personal API */}
               <button
                 type="button"
@@ -4382,6 +4621,7 @@ export default function App() {
                   waterGoalMl={waterGoalMl} onAdjustWater={handleAdjustWater}
                   db={db} onQuickAddFood={handleQuickAddFood}
                   bios={bios} userHeight={userHeight} onQuickLogWeight={handleQuickLogWeight}
+                  onOpenBriefing={() => setBriefingOpen(true)}
                   T={T}
                 />
               )}
@@ -4389,7 +4629,7 @@ export default function App() {
                 <DailyData setBios={setBios} setHL={setHL} healthLog={healthLog} goals={goals} activeDate={activeDate} userHeight={userHeight} showToast={showToast} T={T} />
               )}
               {tab === "recap" && (
-                <Recap allDayData={allDayData} bios={bios} setHL={setHL} setBios={setBios} today={today} userHeight={userHeight} T={T} />
+                <Recap allDayData={allDayData} bios={bios} setHL={setHL} setBios={setBios} today={today} userHeight={userHeight} onOpenBriefing={() => setBriefingOpen(true)} T={T} />
               )}
               {tab === "calendario" && (
                 <Calendario allDayData={allDayData} activeDate={activeDate} setActiveDate={setActiveDate} today={today} T={T} />
@@ -4423,6 +4663,19 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Modal de Briefing completo para Coach IA */}
+      <BriefingModal
+        open={briefingOpen}
+        onClose={() => setBriefingOpen(false)}
+        payloadProps={{
+          today, activeDate, allDayData, foodLog, bios, garminActivities,
+          hevySets, strLog, runs, shoes, goals, waterGoalMl, userHeight,
+          program, plans, runGoal, targetTime, garminMeta,
+        }}
+        showToast={showToast}
+        T={T}
+      />
 
       {/* Toast Notification */}
       {toast && (
