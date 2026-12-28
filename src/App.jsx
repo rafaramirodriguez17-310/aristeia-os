@@ -16,61 +16,62 @@ import {
   fetchGarminSync,
   fetchGarminCached,
 } from "./garminSync.js";
+import { buildCoachAnalysis } from "./coachEngine.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DESIGN TOKENS
+// DESIGN TOKENS (WHOOP DARK + CLEAN LIGHT)
 // ─────────────────────────────────────────────────────────────────────────────
 const DARK = {
-  bg: "#0C1730",
-  card: "#132244",
-  card2: "#09122A",
-  card3: "#182B56",
-  accent: "#5DBFA0",
-  accentDim: "#1B2F5C",
-  navy: "#09122A",
-  navyBright: "#182B56",
-  text: "#EAF0FB",
-  muted: "#9FB0D0",
-  border: "#26386A",
-  inputBg: "#1B2F5C",
-  green: "#5DBFA0",
-  red: "#D87474",
-  blue: "#5DBFA0",
-  purple: "#D8AA5A",
-  orange: "#D8AA5A",
-  teal: "#5DBFA0",
-  pink: "#D87474",
-  btn: "#5DBFA0",
-  btnt: "#06201A",
-  shadow: "0 4px 20px rgba(0,0,0,0.3)",
-  pickerBg: "#1B2F5C",
+  bg: "#070B14",
+  card: "#0F1626",
+  card2: "#151F35",
+  card3: "#1B2844",
+  accent: "#16E08B",
+  accentDim: "rgba(22, 224, 139, 0.13)",
+  navy: "#070B14",
+  navyBright: "#151F35",
+  text: "#F1F5F9",
+  muted: "#94A3B8",
+  border: "rgba(148, 163, 184, 0.16)",
+  inputBg: "#151F35",
+  green: "#16E08B",
+  red: "#F87171",
+  blue: "#38BDF8",
+  purple: "#A78BFA",
+  orange: "#F5B73B",
+  teal: "#38BDF8",
+  pink: "#F87171",
+  btn: "#16E08B",
+  btnt: "#052014",
+  shadow: "0 8px 28px rgba(0,0,0,0.42)",
+  pickerBg: "#151F35",
   font: "'DM Sans', sans-serif",
 };
 
 const LIGHT = {
-  bg: "#F3F5FA",
+  bg: "#F3F6FB",
   card: "#FFFFFF",
-  card2: "#FFFFFF",
-  card3: "#FFFFFF",
-  accent: "#14213D",
-  accentDim: "#E8EEF9",
+  card2: "#EEF2F9",
+  card3: "#E4EBF7",
+  accent: "#0FA968",
+  accentDim: "rgba(15, 169, 104, 0.12)",
   navy: "#FFFFFF",
-  navyBright: "#FFFFFF",
-  text: "#14213D",
-  muted: "#56658A",
-  border: "#E1E7F3",
-  inputBg: "#E8EEF9",
-  green: "#2F9E80",
-  red: "#C2514F",
-  blue: "#2F9E80",
-  purple: "#B9822A",
-  orange: "#B9822A",
-  teal: "#2F9E80",
-  pink: "#C2514F",
-  btn: "#14213D",
+  navyBright: "#EEF2F9",
+  text: "#0F172A",
+  muted: "#475569",
+  border: "rgba(15, 23, 42, 0.10)",
+  inputBg: "#EEF2F9",
+  green: "#0FA968",
+  red: "#DC2626",
+  blue: "#0284C7",
+  purple: "#7C3AED",
+  orange: "#D97706",
+  teal: "#0284C7",
+  pink: "#DC2626",
+  btn: "#0F172A",
   btnt: "#FFFFFF",
-  shadow: "0 2px 10px rgba(0,0,0,0.05)",
-  pickerBg: "#E8EEF9",
+  shadow: "0 2px 12px rgba(15,23,42,0.06)",
+  pickerBg: "#EEF2F9",
   font: "'DM Sans', sans-serif",
 };
 
@@ -885,13 +886,247 @@ function WhGarminDetails({ C, d, dayActivities, latestVo2Max, T }) {
   );
 }
 
+function BodyBatteryCurveCard({ C, d, isToday, T }) {
+  const timeline = Array.isArray(d.bodyBatteryTimeline) ? d.bodyBatteryTimeline : [];
+  const [hovered, setHovered] = useState(null);
+  const bbLive = d.bodyBatteryLatest ?? d.bodyBattery;
+  const bbCol = bbLive == null ? C.mu : bbLive >= 67 ? C.ok : bbLive >= 34 ? C.mid : C.bad;
+
+  if (timeline.length < 2 && bbLive == null) return null;
+
+  const W = 720, H = 178, padL = 34, padR = 16, padT = 16, padB = 28;
+  const innerW = W - padL - padR, innerH = H - padT - padB;
+  const coords = timeline.map((p, i) => ({
+    ...p,
+    x: padL + (i / Math.max(1, timeline.length - 1)) * innerW,
+    y: padT + (1 - Math.max(0, Math.min(100, p.v)) / 100) * innerH,
+  }));
+  const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
+  const areaPath = coords.length
+    ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(H - padB).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(H - padB).toFixed(1)} Z`
+    : "";
+
+  const labelStep = coords.length > 14 ? 2 : 1;
+
+  return (
+    <WhCard
+      C={C}
+      icon="battery"
+      title={`Batería corporal · Evolución del día${isToday ? " (en vivo)" : ""}`}
+      right={
+        <div style={{
+          background: T.card2, border: `1px solid ${C.bd}`, borderRadius: 10,
+          padding: "5px 10px", fontSize: 12, color: hovered ? C.tx : C.mu, fontVariantNumeric: "tabular-nums"
+        }}>
+          {hovered ? (
+            <>
+              <b style={{ color: T.blue }}>{hovered.time || hovered.h}</b> · <b>{hovered.v}%</b>
+            </>
+          ) : (
+            "Pasá o tocá un punto para ver la hora"
+          )}
+        </div>
+      }
+    >
+      <div style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap", marginBottom: 12 }}>
+        <span style={{ fontSize: 30, fontWeight: 700, color: bbCol, fontVariantNumeric: "tabular-nums" }}>
+          {bbLive != null ? `${bbLive}%` : "—"}
+        </span>
+        <span style={{ fontSize: 12, color: C.mu, fontVariantNumeric: "tabular-nums" }}>
+          {isToday ? "Nivel actual" : "Cierre"}
+          {d.bodyBatteryCharged != null ? ` · +${d.bodyBatteryCharged} cargada` : ""}
+          {d.bodyBatteryDrained != null ? ` · −${d.bodyBatteryDrained} drenada` : ""}
+          {d.bodyBatterySleepImpact != null ? ` · sueño +${d.bodyBatterySleepImpact}` : ""}
+          {d.bodyBatteryMin != null && d.bodyBattery != null ? ` · mín ${d.bodyBatteryMin}% / máx ${d.bodyBattery}%` : ""}
+        </span>
+      </div>
+
+      {coords.length >= 2 ? (
+        <div style={{ width: "100%", overflowX: "auto" }}>
+          <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: 420, height: "auto", display: "block", userSelect: "none" }}>
+            <defs>
+              <linearGradient id="aristeiaBbGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={T.blue} stopOpacity="0.34" />
+                <stop offset="100%" stopColor={T.blue} stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            {[25, 50, 75, 100].map((g) => {
+              const y = padT + (1 - g / 100) * innerH;
+              return (
+                <g key={g}>
+                  <line x1={padL} x2={W - padR} y1={y} y2={y} stroke={C.bd} strokeDasharray="3 3" />
+                  <text x={padL - 6} y={y + 4} textAnchor="end" fontSize="11" fill={C.mu}>{g}</text>
+                </g>
+              );
+            })}
+            <path d={areaPath} fill="url(#aristeiaBbGrad)" />
+            <path d={linePath} fill="none" stroke={T.blue} strokeWidth="2.5" strokeLinejoin="round" />
+            {coords.map((c, idx) => {
+              const isLast = idx === coords.length - 1;
+              const isHov = hovered?.h === c.h;
+              const dotCol = c.v >= 67 ? C.ok : c.v >= 34 ? C.mid : C.bad;
+              return (
+                <g key={`${c.h}-${idx}`} style={{ cursor: "pointer" }}
+                  onMouseEnter={() => setHovered(c)}
+                  onClick={() => setHovered(c)}>
+                  <circle cx={c.x} cy={c.y} r="14" fill="transparent" />
+                  <circle cx={c.x} cy={c.y} r={isLast || isHov ? 5.5 : 3.5} fill={dotCol} stroke={C.card} strokeWidth="2" />
+                  {(idx % labelStep === 0 || isLast) && (
+                    <text x={c.x} y={H - 8} textAnchor="middle" fontSize="11" fill={isLast || isHov ? C.tx : C.mu}>
+                      {c.h}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      ) : (
+        <div style={{ fontSize: 12, color: C.mu }}>Presioná <b>Sync Garmin</b> arriba para cargar la curva hora por hora de este día.</div>
+      )}
+    </WhCard>
+  );
+}
+
+function InteractiveCoachCard({ C, coach, vo2Val, isToday, T }) {
+  const [coachTab, setCoachTab] = useState("training");
+  const [showMetricInfo, setShowMetricInfo] = useState(false);
+
+  const toneColor = (t) => (t === "ok" ? C.ok : t === "mid" ? C.mid : t === "bad" ? C.bad : T.blue);
+  const activeBullets = coach.tabs[coachTab] || [];
+
+  return (
+    <WhCard
+      C={C}
+      title={
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span style={{ width: 8, height: 8, borderRadius: "50%", background: toneColor(coach.tone) }} />
+          <span>Coach inteligente · {isToday ? "Hoy" : "Resumen del día"}</span>
+        </span>
+      }
+      right={
+        <button
+          type="button"
+          onClick={() => setShowMetricInfo((v) => !v)}
+          style={{
+            background: "transparent", border: `1px solid ${C.bd}`, color: C.mu,
+            borderRadius: 8, padding: "4px 10px", fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: C.font,
+          }}
+        >
+          {showMetricInfo ? "Ocultar cálculo" : "¿De dónde salen Strain y VO2?"}
+        </button>
+      }
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 20, flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 320px", minWidth: 0 }}>
+          <div style={{ fontSize: 18, fontWeight: 700, color: toneColor(coach.tone), marginBottom: 6 }}>
+            {coach.headline}
+          </div>
+          <div style={{ fontSize: 14, lineHeight: 1.6, color: C.tx }}>
+            {coach.summary}
+          </div>
+
+          {/* Señales detectadas */}
+          {coach.signals.length > 0 && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}>
+              {coach.signals.map((s, i) => (
+                <span key={i} style={{
+                  fontSize: 11, fontWeight: 600, padding: "4px 10px", borderRadius: 999,
+                  background: T.card2, border: `1px solid ${C.bd}`, color: toneColor(s.tone),
+                  fontVariantNumeric: "tabular-nums",
+                }}>
+                  {s.text}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Badges Strain Est. + VO2 Max */}
+        <div style={{ display: "flex", gap: 10, flexShrink: 0, flexWrap: "wrap" }}>
+          <div style={{
+            background: T.card2, border: `1px solid ${C.bd}`, borderRadius: 14,
+            padding: "12px 18px", textAlign: "center", minWidth: 106,
+          }}>
+            <div style={{ fontSize: 11, color: C.mu, fontWeight: 600 }}>Strain Est.</div>
+            <div style={{ fontSize: 26, fontWeight: 700, color: T.blue, fontVariantNumeric: "tabular-nums", lineHeight: 1.1, marginTop: 4 }}>
+              {coach.strain.value != null ? coach.strain.value.toFixed(1) : "—"}
+            </div>
+            <div style={{ fontSize: 11, color: C.mu, marginTop: 2 }}>{coach.strain.label} · /21</div>
+          </div>
+
+          <div style={{
+            background: T.card2, border: `1px solid ${C.bd}`, borderRadius: 14,
+            padding: "12px 18px", textAlign: "center", minWidth: 106,
+          }}>
+            <div style={{ fontSize: 11, color: C.mu, fontWeight: 600 }}>VO2 Max</div>
+            <div style={{ fontSize: 26, fontWeight: 700, color: C.ok, fontVariantNumeric: "tabular-nums", lineHeight: 1.1, marginTop: 4 }}>
+              {vo2Val != null ? vo2Val : "—"}
+            </div>
+            <div style={{ fontSize: 11, color: C.mu, marginTop: 2 }}>Garmin</div>
+          </div>
+        </div>
+      </div>
+
+      {showMetricInfo && (
+        <div style={{
+          marginTop: 14, padding: 12, borderRadius: 12, background: T.card2, border: `1px solid ${C.bd}`,
+          fontSize: 12, color: C.mu, lineHeight: 1.55,
+        }}>
+          <div><b style={{ color: T.blue }}>Strain Est. (0–21):</b> estimación logarítmica estilo WHOOP calculada con tus datos reales de Garmin del día{coach.strain.breakdown ? ` (${coach.strain.breakdown})` : " (Training Load de actividades, minutos de intensidad, calorías activas y pasos)"}.</div>
+          <div style={{ marginTop: 4 }}><b style={{ color: C.ok }}>VO2 Max:</b> viene directo de Garmin Connect (calculado por tu reloj con GPS + frecuencia cardíaca en tus carreras y partidos).</div>
+        </div>
+      )}
+
+      {/* Tabs interactivos del Coach */}
+      <div style={{ marginTop: 16, paddingTop: 14, borderTop: `1px solid ${C.bd}` }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+          {[
+            ["training", "🏋️ Entrenamiento hoy"],
+            ["nutrition", "🥗 Nutrición y agua"],
+            ["sleep", "🌙 Plan de sueño"],
+          ].map(([id, label]) => {
+            const active = coachTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setCoachTab(id)}
+                style={{
+                  background: active ? T.accentDim : T.card2,
+                  color: active ? T.accent : C.mu,
+                  border: `1px solid ${active ? T.accent : C.bd}`,
+                  borderRadius: 10, padding: "7px 14px", fontSize: 12, fontWeight: 600,
+                  cursor: "pointer", fontFamily: C.font, transition: "all 0.15s",
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {activeBullets.map((line, idx) => (
+            <div key={idx} style={{
+              fontSize: 13, lineHeight: 1.55, color: C.tx,
+              padding: "10px 14px", borderRadius: 10, background: T.card2, border: `1px solid ${C.bd}`,
+            }}>
+              {line}
+            </div>
+          ))}
+        </div>
+      </div>
+    </WhCard>
+  );
+}
+
 function DashboardWhoop(props) {
-  const { activeDayData: d, last7, goals, setTab, activeDate, today, garminActivities, latestVo2Max, waterGoalMl, onAdjustWater, T } = props;
+  const { activeDayData: d, last7, goals, setTab, activeDate, today, garminActivities, latestVo2Max, waterGoalMl, onAdjustWater, db = [], onQuickAddFood, T } = props;
   const [detail, setDetail] = useState(false);
   const C = {
     card: T.card, tx: T.text, mu: T.muted, bd: T.border, font: T.font,
     ok: T.green || T.ok, mid: T.orange || T.mid, bad: T.red || T.bad,
-    track: "rgba(128,140,170,0.25)",
+    track: "rgba(128,140,170,0.22)",
   };
   const nf = (n) => Number(n).toLocaleString("en-US");
   const zone = (v, hi, lo) => (v == null ? C.mu : v >= hi ? C.ok : v >= lo ? C.mid : C.bad);
@@ -903,41 +1138,30 @@ function DashboardWhoop(props) {
   const waterMl = d.hydrationMl || 0;
   const effectiveWaterGoal = d.hydrationGoalMl || waterGoalMl || 3000;
   const waterPct = effectiveWaterGoal > 0 ? waterMl / effectiveWaterGoal : 0;
-  const waterCol = waterMl <= 0 ? C.mu : waterPct >= 1 ? C.ok : waterPct >= 0.6 ? "#7FA8D1" : C.mid;
-
-  let msg = "Aún no hay datos de recuperación para este día.";
-  if (rec != null) {
-    msg = rec >= 67
-      ? "Tu cuerpo está cargado: buen día para entrenar fuerte."
-      : rec >= 34
-      ? "Recuperación media: entrená normal, sin pasarte."
-      : "Hoy conviene ir tranquilo y priorizar descanso y comida.";
-  }
-  if (sl && sl < 6) msg += ` Dormiste ${fmtHM(sl)}, algo corto: intentá acostarte antes esta noche.`;
-  const msgLabel = rec == null ? "Mensaje de hoy" : `Mensaje de hoy · recuperación ${rec >= 67 ? "alta" : rec >= 34 ? "media" : "baja"}`;
+  const waterCol = waterMl <= 0 ? C.mu : waterPct >= 1 ? C.ok : waterPct >= 0.6 ? T.blue : C.mid;
+  const vo2Val = d.vo2Max ?? latestVo2Max?.value ?? null;
 
   const dayActivities = useMemo(
     () => (garminActivities || []).filter((a) => a.date === activeDate),
     [garminActivities, activeDate]
   );
 
-  const ringCard = (icon, title, pct, color, text, sub) => (
-    <WhCard C={C} icon={icon} title={title} style={{ textAlign: "center" }}>
-      <WhRing C={C} pct={pct} color={color} text={text} />
-      <div style={{ fontSize: 12, color: C.mu, marginTop: 12 }}>{sub}</div>
-    </WhCard>
+  const coach = useMemo(
+    () =>
+      buildCoachAnalysis({
+        day: d,
+        goals,
+        waterGoalMl,
+        dayActivities,
+        last7,
+        latestVo2Max,
+        isToday,
+      }),
+    [d, goals, waterGoalMl, dayActivities, last7, latestVo2Max, isToday]
   );
-  const bar = (label, v, g, color, suffix) => (
-    <div key={label} style={{ marginBottom: 14 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14 }}>
-        <span>{label}</span>
-        <span style={{ color: C.mu, fontVariantNumeric: "tabular-nums" }}>{nf(Math.round(v))} / {nf(g)}{suffix}</span>
-      </div>
-      <div style={{ height: 8, borderRadius: 4, background: C.track, marginTop: 6 }}>
-        <div style={{ height: "100%", width: `${Math.min(100, (v / (g || 1)) * 100)}%`, background: color, borderRadius: 4 }} />
-      </div>
-    </div>
-  );
+
+  const quickFoods = useMemo(() => (db || []).slice(0, 4), [db]);
+
   const dayLbl = (ds) => new Date(ds + "T12:00:00").toLocaleDateString("es-ES", { weekday: "short" }).replace(".", "");
   const sleepItems = last7.map((x) => ({ label: dayLbl(x.date), value: x.sleep || 0, text: x.sleep ? Number(x.sleep).toFixed(1) : "", color: zone(x.sleep, 7, 5.5), active: x.date === activeDate }));
   const recItems = last7.map((x) => ({ label: dayLbl(x.date), value: x.recovery || 0, text: x.recovery ? `${x.recovery}` : "", color: zone(x.recovery, 67, 34), active: x.date === activeDate }));
@@ -950,101 +1174,147 @@ function DashboardWhoop(props) {
       label: dayLbl(x.date),
       value: l,
       text: l > 0 ? l.toFixed(1) : "",
-      color: l >= gL ? C.ok : l >= gL * 0.6 ? "#7FA8D1" : C.mid,
+      color: l >= gL ? C.ok : l >= gL * 0.6 ? T.blue : C.mid,
       active: x.date === activeDate,
     };
   });
 
+  const macroCards = [
+    { l: "Proteína", v: d.p || 0, g: goals.p || 180, c: C.ok },
+    { l: "Carbos", v: d.c || 0, g: goals.c || 280, c: (d.c || 0) > (goals.c || 280) ? C.bad : T.blue },
+    { l: "Grasas", v: d.g || 0, g: goals.g || 60, c: T.purple },
+  ];
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* 1. 3 HERO RINGS CENTRADOS: RECUPERACIÓN · BATERÍA EN VIVO · SUEÑO */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
-        {ringCard("moon", "Sueño", score != null ? score / 100 : 0, zone(score, 80, 60), score != null ? `${score}%` : "—", sl ? `${fmtHM(sl)} dormidas · puntaje Garmin` : "Sin datos de sueño")}
-        {ringCard("heart", "Recuperación", rec != null ? rec / 100 : 0, zone(rec, 67, 34), rec != null ? `${rec}%` : "—", "Sueño + HRV base + pulso en reposo")}
-        {ringCard(
-          "battery",
-          `Batería corporal${isToday && d.bodyBatteryLatest != null ? " · en vivo" : ""}`,
-          bbCurrent != null ? bbCurrent / 100 : 0,
-          zone(bbCurrent, 67, 34),
-          bbCurrent != null ? `${bbCurrent}%` : "—",
-          d.bodyBatteryLatest != null
-            ? `${isToday ? "Nivel actual" : "Al cierre"}${d.bodyBatteryWake != null ? ` · despertar ${d.bodyBatteryWake}%` : ""}${bbMax != null ? ` · máx ${bbMax}%` : ""}`
-            : d.bodyBatteryWake != null
-            ? `Al despertar ${d.bodyBatteryWake}% · máximo ${bbMax}%`
-            : "Máximo del día"
-        )}
+        <WhCard C={C} icon="heart" title="Recuperación" style={{ textAlign: "center" }}>
+          <WhRing C={C} pct={rec != null ? rec / 100 : 0} color={zone(rec, 67, 34)} text={rec != null ? `${rec}%` : "—"} />
+          <div style={{ fontSize: 12, color: C.mu, marginTop: 12, fontVariantNumeric: "tabular-nums" }}>
+            HRV <b style={{ color: C.tx }}>{d.hrv ?? "—"} ms</b> · RHR <b style={{ color: C.tx }}>{d.rhr ?? "—"} lpm</b>
+          </div>
+        </WhCard>
+
+        <WhCard
+          C={C}
+          icon="battery"
+          title={
+            <span style={{ color: T.blue, display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span style={{ width: 7, height: 7, borderRadius: "50%", background: T.blue }} />
+              Batería corporal{isToday && d.bodyBatteryLatest != null ? " · en vivo" : ""}
+            </span>
+          }
+          style={{ textAlign: "center", border: `1px solid ${T.blue}55` }}
+        >
+          <WhRing C={C} pct={bbCurrent != null ? bbCurrent / 100 : 0} color={zone(bbCurrent, 67, 34)} text={bbCurrent != null ? `${bbCurrent}%` : "—"} />
+          <div style={{ fontSize: 12, color: C.mu, marginTop: 12, fontVariantNumeric: "tabular-nums" }}>
+            {d.bodyBatteryWake != null ? <>Despertar <b style={{ color: C.tx }}>{d.bodyBatteryWake}%</b> · </> : null}
+            Máx <b style={{ color: C.tx }}>{bbMax ?? "—"}%</b>
+            {d.bodyBatteryMin != null ? <> · Mín <b style={{ color: C.tx }}>{d.bodyBatteryMin}%</b></> : null}
+          </div>
+        </WhCard>
+
+        <WhCard C={C} icon="moon" title="Sueño" style={{ textAlign: "center" }}>
+          <WhRing C={C} pct={score != null ? score / 100 : 0} color={zone(score, 80, 60)} text={score != null ? `${score}%` : "—"} />
+          <div style={{ fontSize: 12, color: C.mu, marginTop: 12, fontVariantNumeric: "tabular-nums" }}>
+            {sl ? <><b style={{ color: C.tx }}>{fmtHM(sl, true)}</b>{d.sleepNeedMin ? ` · meta ${fmtMinHM(d.sleepNeedMin)}` : ""}{d.napMin > 0 ? ` · siesta ${d.napMin}m` : ""}</> : "Sin datos de sueño"}
+          </div>
+        </WhCard>
       </div>
 
-      <WhCard C={C} title={msgLabel}>
-        <div style={{ fontSize: 17, lineHeight: 1.5 }}>{msg}</div>
-        <div style={{ display: "flex", gap: 28, marginTop: 18, flexWrap: "wrap" }}>
-          {[
-            ["Puntaje de sueño", score != null ? score : "—", ""],
-            ["HRV", d.hrv != null ? d.hrv : "—", d.hrv != null ? ` ms${d.hrvStatus ? ` · ${HRV_STATUS_ES[d.hrvStatus] || d.hrvStatus}` : ""}` : ""],
-            ["Pulso en reposo", d.rhr != null ? d.rhr : "—", d.rhr != null ? ` lpm${d.rhr7dAvg ? ` (7d: ${d.rhr7dAvg})` : ""}` : ""],
-            ...(d.distanceMeters ? [["Distancia diaria", (d.distanceMeters / 1000).toFixed(1), " km"]] : []),
-          ].map(([l, v, u]) => (
-            <div key={l}>
-              <div style={{ fontSize: 12, color: C.mu }}>{l}</div>
-              <div style={{ fontSize: 20, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{v}<span style={{ fontSize: 12, color: C.mu }}>{u}</span></div>
+      {/* 2. COACH INTERACTIVO + STRAIN EST. + VO2 MAX */}
+      <InteractiveCoachCard C={C} coach={coach} vo2Val={vo2Val} isToday={isToday} T={T} />
+
+      {/* 3. CURVA INTRADÍA REAL DE BATERÍA CORPORAL */}
+      <BodyBatteryCurveCard C={C} d={d} isToday={isToday} T={T} />
+
+      {/* 4. ALIMENTACIÓN & BALANCE + HIDRATACIÓN INTERACTIVA */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
+        <WhCard
+          C={C}
+          icon="food"
+          title="Alimentación y Balance"
+          right={
+            <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+              <span style={{ fontSize: 11, color: C.mu }}>Quemadas Garmin: </span>
+              <b style={{ fontSize: 13, color: T.blue }}>{calOut ? `${nf(calOut)} kcal` : "—"}</b>
             </div>
-          ))}
-        </div>
-      </WhCard>
-
-      <WhExtras C={C} d={d} isToday={isToday} />
-
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-        <WhCard C={C} icon="food" title="Alimentación">
-          {hasIn ? (
-            <>
-              {bar("Calorías", calIn, goals.cal, calIn > goals.cal ? C.bad : C.tx, " kcal")}
-              {bar("Proteína", d.p, goals.p, zone(d.p / (goals.p || 1), 1, 0.8), " g")}
-              {bar("Carbohidratos (máx.)", d.c, goals.c, d.c > goals.c ? C.bad : C.mu, " g")}
-              {bar("Grasas", d.g, goals.g || 60, C.mu, " g")}
-              <div style={{ fontSize: 13, color: C.mu }}>
-                Te quedan {nf(Math.max(0, Math.round(goals.cal - calIn)))} kcal y {nf(Math.max(0, Math.round(goals.p - d.p)))} g de proteína.
-                {balance != null && ` Balance: ${balance > 0 ? "+" : ""}${nf(balance)} kcal.`}
-              </div>
-            </>
-          ) : (
-            <>
-              <div style={{ fontSize: 20, fontWeight: 600, marginBottom: 6 }}>Aún sin registrar</div>
-              <div style={{ fontSize: 13, color: C.mu, marginBottom: 14 }}>Meta: {nf(goals.cal)} kcal y {goals.p} g de proteína. Sin comida cargada no se calcula el balance.</div>
-              <button onClick={() => setTab("nutricion")} style={{ background: C.ok, color: "#06201A", border: "none", borderRadius: 10, padding: "10px 16px", fontWeight: 600, cursor: "pointer", fontFamily: C.font }}>Registrar comida</button>
-            </>
-          )}
-        </WhCard>
-
-        <WhCard C={C} icon="steps" title={`Pasos${isToday ? " · parcial" : ""}`}>
-          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            <WhRing C={C} size={84} sw={9} pct={steps ? steps / STEPS_GOAL : 0} color={zone(steps, STEPS_GOAL, 6000)} text="" />
+          }
+        >
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
             <div>
-              <div style={{ fontSize: 28, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{steps ? nf(steps) : "—"}</div>
-              <div style={{ fontSize: 12, color: C.mu }}>de {nf(STEPS_GOAL)}</div>
+              <span style={{ fontSize: 32, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{hasIn ? nf(calIn) : "0"}</span>
+              <span style={{ fontSize: 13, color: C.mu, marginLeft: 6, fontVariantNumeric: "tabular-nums" }}>/ {nf(goals.cal)} kcal</span>
             </div>
+            {balance != null ? (
+              <span style={{
+                fontSize: 13, fontWeight: 700, padding: "4px 10px", borderRadius: 999,
+                background: T.card2, border: `1px solid ${C.bd}`,
+                color: balance < 0 ? C.ok : C.bad, fontVariantNumeric: "tabular-nums",
+              }}>
+                Balance {balance > 0 ? "+" : ""}{nf(balance)} kcal
+              </span>
+            ) : (
+              <span style={{ fontSize: 12, color: C.mu }}>Te quedan {nf(Math.max(0, Math.round(goals.cal - calIn)))} kcal</span>
+            )}
           </div>
-          {steps ? <div style={{ fontSize: 13, color: C.mu, marginTop: 14 }}>{steps >= STEPS_GOAL ? "Meta cumplida." : `Faltan ${nf(STEPS_GOAL - steps)} para tu meta.`}</div> : null}
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
+            {macroCards.map((m) => (
+              <div key={m.l} style={{ background: T.card2, border: `1px solid ${C.bd}`, borderRadius: 12, padding: "10px 12px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+                  <span style={{ color: C.mu }}>{m.l}</span>
+                  <span><b>{Math.round(m.v)}</b><span style={{ color: C.mu }}>/{m.g}g</span></span>
+                </div>
+                <div style={{ height: 6, borderRadius: 3, background: C.track, marginTop: 8, overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${Math.min(100, (m.v / (m.g || 1)) * 100)}%`, background: m.c, borderRadius: 3, transition: "width 0.35s ease" }} />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${C.bd}`, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <button type="button" onClick={() => setTab("nutricion")} style={{
+              background: T.btn, color: T.btnt, border: "none", borderRadius: 10,
+              padding: "7px 14px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: C.font,
+            }}>
+              + Registrar comida
+            </button>
+            {quickFoods.map((f) => (
+              <button key={f.id} type="button" onClick={() => onQuickAddFood && onQuickAddFood(activeDate, f)} style={{
+                background: T.card2, color: C.tx, border: `1px solid ${C.bd}`, borderRadius: 10,
+                padding: "6px 10px", fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: C.font,
+              }}>
+                + {f.name} ({f.p}p)
+              </button>
+            ))}
+          </div>
         </WhCard>
 
-        <WhCard C={C} icon="drop" title={`Hidratación${isToday ? " · hoy" : ""}`}
-          right={waterMl > 0 ? <span style={{ fontSize: 11, color: C.mu }}>{d.hydrationManual ? "Manual" : "Garmin"}</span> : null}>
+        <WhCard
+          C={C}
+          icon="drop"
+          title={`Hidratación${isToday ? " · en vivo" : ""}`}
+          right={waterMl > 0 ? <span style={{ fontSize: 11, color: T.blue, fontWeight: 600 }}>{d.hydrationManual ? "Manual" : "Garmin"}</span> : null}
+        >
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            <WhRing C={C} size={84} sw={9} pct={waterPct} color={waterCol} text={`${Math.min(999, Math.round(waterPct * 100))}%`} />
+            <WhRing C={C} size={90} sw={9} pct={waterPct} color={waterCol} text={`${Math.min(999, Math.round(waterPct * 100))}%`} />
             <div>
-              <div style={{ fontSize: 28, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+              <div style={{ fontSize: 30, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
                 {(waterMl / 1000).toFixed(2)}<span style={{ fontSize: 14, color: C.mu }}> L</span>
               </div>
               <div style={{ fontSize: 12, color: C.mu, fontVariantNumeric: "tabular-nums" }}>
-                de {(effectiveWaterGoal / 1000).toFixed(1)} L ({nf(effectiveWaterGoal)} ml)
+                Meta: {(effectiveWaterGoal / 1000).toFixed(2)} L ({nf(effectiveWaterGoal)} ml)
+              </div>
+              <div style={{ fontSize: 12, color: waterMl >= effectiveWaterGoal ? C.ok : T.blue, marginTop: 4, fontWeight: 600 }}>
+                {waterMl >= effectiveWaterGoal
+                  ? "✓ Meta de hidratación cumplida"
+                  : `Faltan ${nf(Math.max(0, effectiveWaterGoal - waterMl))} ml`}
               </div>
             </div>
           </div>
-          <div style={{ fontSize: 12, color: C.mu, marginTop: 10 }}>
-            {waterMl >= effectiveWaterGoal
-              ? "Meta de hidratación cumplida."
-              : `Faltan ${nf(Math.max(0, effectiveWaterGoal - waterMl))} ml para tu meta.`}
-          </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginTop: 16 }}>
             {[
               ["+250 ml", 250],
               ["+500 ml", 500],
@@ -1057,22 +1327,35 @@ function DashboardWhoop(props) {
                 disabled={delta < 0 && waterMl <= 0}
                 onClick={() => onAdjustWater(activeDate, delta)}
                 style={{
-                  background: delta > 0 ? T.accentDim : "transparent",
-                  color: delta > 0 ? T.accent : C.mu,
-                  border: `1px solid ${delta > 0 ? T.accent : C.bd}`,
-                  borderRadius: 8,
-                  padding: "6px 10px",
-                  fontSize: 12,
-                  fontWeight: 600,
+                  background: delta > 0 ? `${T.blue}1F` : T.card2,
+                  color: delta > 0 ? T.blue : C.mu,
+                  border: `1px solid ${delta > 0 ? `${T.blue}55` : C.bd}`,
+                  borderRadius: 10, padding: "8px 6px", fontSize: 12, fontWeight: 700,
                   cursor: delta < 0 && waterMl <= 0 ? "not-allowed" : "pointer",
-                  opacity: delta < 0 && waterMl <= 0 ? 0.45 : 1,
-                  fontFamily: C.font,
+                  opacity: delta < 0 && waterMl <= 0 ? 0.45 : 1, fontFamily: C.font,
                 }}
               >
                 {lbl}
               </button>
             ))}
           </div>
+        </WhCard>
+      </div>
+
+      {/* 5. ETAPAS DE SUEÑO + ESFUERZO Y ESTRÉS */}
+      <WhExtras C={C} d={d} isToday={isToday} />
+
+      {/* 6. PASOS + CALORÍAS QUEMADAS */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
+        <WhCard C={C} icon="steps" title={`Pasos${isToday ? " · parcial" : ""}`}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+            <WhRing C={C} size={84} sw={9} pct={steps ? steps / STEPS_GOAL : 0} color={zone(steps, STEPS_GOAL, 6000)} text="" />
+            <div>
+              <div style={{ fontSize: 28, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{steps ? nf(steps) : "—"}</div>
+              <div style={{ fontSize: 12, color: C.mu }}>de {nf(STEPS_GOAL)}{d.distanceMeters ? ` · ${(d.distanceMeters / 1000).toFixed(1)} km` : ""}</div>
+            </div>
+          </div>
+          {steps ? <div style={{ fontSize: 13, color: C.mu, marginTop: 14 }}>{steps >= STEPS_GOAL ? "✓ Meta cumplida." : `Faltan ${nf(STEPS_GOAL - steps)} para tu meta.`}</div> : null}
         </WhCard>
 
         <WhCard C={C} icon="flame" title="Calorías quemadas">
@@ -1082,8 +1365,10 @@ function DashboardWhoop(props) {
         </WhCard>
       </div>
 
+      {/* 7. DETALLES GARMIN (HRV, FC, SPO2/VO2, ACTIVIDADES CON ZONAS FC) */}
       <WhGarminDetails C={C} d={d} dayActivities={dayActivities} latestVo2Max={latestVo2Max} T={T} />
 
+      {/* 8. TENDENCIAS 7 DÍAS */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
         <WhCard C={C} icon="moon" title="Sueño · 7 días (meta 7.5 h)"><WhBars C={C} items={sleepItems} max={10} goal={7.5} /></WhCard>
         <WhCard C={C} icon="heart" title="Recuperación · 7 días"><WhBars C={C} items={recItems} max={100} /></WhCard>
@@ -3489,6 +3774,29 @@ export default function App() {
   useEffect(() => { lsSet("waterGoalMl", waterGoalMl, onStorageErr); }, [waterGoalMl, onStorageErr]);
   useEffect(() => { lsSet("garminActivities", garminActivities, onStorageErr); }, [garminActivities, onStorageErr]);
 
+  const handleQuickAddFood = useCallback((date, item) => {
+    if (!item) return;
+    setFL((prev) => [
+      ...prev,
+      {
+        date,
+        id: uid(),
+        name: item.name,
+        qty: 1,
+        unit: item.unit,
+        cal: Math.round(item.cal),
+        p: r1(item.p),
+        c: r1(item.c),
+        g: r1(item.g),
+        unitCal: item.cal,
+        unitP: item.p,
+        unitC: item.c,
+        unitG: item.g,
+      },
+    ]);
+    showToast(`✅ +${item.name} (${item.cal} kcal)`);
+  }, [showToast]);
+
   const handleAdjustWater = useCallback((date, deltaMl, exactMl = null) => {
     setHL((prev) => {
       const idx = prev.findIndex((d) => d.date === date);
@@ -3688,12 +3996,13 @@ export default function App() {
       bodyBatteryMin: h.bodyBatteryMin ?? null, bodyBatteryCharged: h.bodyBatteryCharged ?? null,
       bodyBatteryDrained: h.bodyBatteryDrained ?? null, bodyBatteryLatest: h.bodyBatteryLatest ?? null,
       bodyBatterySleepImpact: h.bodyBatterySleepImpact ?? null,
+      bodyBatteryTimeline: Array.isArray(h.bodyBatteryTimeline) ? h.bodyBatteryTimeline : [],
       steps: h.steps || null, stepGoal: h.stepGoal ?? null, distanceMeters: h.distanceMeters ?? null,
       balance: calIn - (h.calOut || 0),
       goals: h.goals || { ...DEFAULT_GOALS },
       focus: h.focus || [],
       sleepDeep: h.sleepDeep ?? null, sleepRem: h.sleepRem ?? null, sleepLight: h.sleepLight ?? null, sleepAwake: h.sleepAwake ?? null,
-      sleepNeedMin: h.sleepNeedMin ?? null, napMin: h.napMin ?? null, sleepAvgHR: h.sleepAvgHR ?? null, sleepStress: h.sleepStress ?? null, awakeCount: h.awakeCount ?? null,
+      sleepNeedMin: h.sleepNeedMin ?? null, nextSleepNeedMin: h.nextSleepNeedMin ?? null, napMin: h.napMin ?? null, sleepAvgHR: h.sleepAvgHR ?? null, sleepStress: h.sleepStress ?? null, awakeCount: h.awakeCount ?? null,
       stress: h.stress ?? null, stressMax: h.stressMax ?? null, stressQualifier: h.stressQualifier ?? null,
       stressRestPct: h.stressRestPct ?? null, stressLowPct: h.stressLowPct ?? null, stressMedPct: h.stressMedPct ?? null, stressHighPct: h.stressHighPct ?? null,
       intensityMod: h.intensityMod ?? null, intensityVig: h.intensityVig ?? null, intensityGoal: h.intensityGoal ?? null,
@@ -3852,6 +4161,7 @@ export default function App() {
                   setTab={setTab} activeDate={activeDate} today={today}
                   garminActivities={garminActivities} latestVo2Max={garminMeta?.latestVo2Max}
                   waterGoalMl={waterGoalMl} onAdjustWater={handleAdjustWater}
+                  db={db} onQuickAddFood={handleQuickAddFood}
                   T={T}
                 />
               )}

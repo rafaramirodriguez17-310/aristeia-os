@@ -327,11 +327,31 @@ async function syncGarminData(apiKey, fromStr, toStr, activitiesLimit) {
         if (d.bodyBattery == null) d.bodyBattery = maxVal;
         if (d.bodyBatteryMin == null) d.bodyBatteryMin = minVal;
         if (d.bodyBatteryLatest == null) d.bodyBatteryLatest = levels[levels.length - 1];
-        // Approximate wake value: highest reading in first half of day or near sleep end
         if (d.bodyBatteryWake == null) {
           const morningCutoff = vals[0][0] + 12 * 3600 * 1000;
           const morningVals = vals.filter((p) => p[0] <= morningCutoff).map((p) => p[1]);
           if (morningVals.length > 0) d.bodyBatteryWake = Math.max(...morningVals);
+        }
+
+        // Build compact intraday timeline (~1 point per hour, local UTC-6) preserving min/max/latest
+        const byHour = new Map();
+        for (const [ts, val] of vals) {
+          const localMs = ts - 6 * 3600 * 1000;
+          const localDate = new Date(localMs);
+          const hr = localDate.getUTCHours();
+          const min = localDate.getUTCMinutes();
+          const hLabel = `${String(hr).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+          const prev = byHour.get(hr);
+          // Keep the last reading of each hour (or peak if morning)
+          if (!prev || ts > prev.ts) {
+            byHour.set(hr, { h: `${String(hr).padStart(2, "0")}h`, time: hLabel, v: Math.round(val), ts });
+          }
+        }
+        const timeline = [...byHour.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([, item]) => ({ h: item.h, time: item.time, v: item.v }));
+        if (timeline.length >= 2) {
+          d.bodyBatteryTimeline = timeline;
         }
       }
     }
