@@ -71,6 +71,7 @@ export function buildCoachAnalysis({
   dayActivities = [],
   last7 = [],
   latestVo2Max = null,
+  latestWeightKg = null,
   isToday = true,
 }) {
   const strain = computeWhoopStrain(day, dayActivities);
@@ -248,19 +249,25 @@ export function buildCoachAnalysis({
       `Llevás ${calIn.toLocaleString("en-US")} de ${goals.cal.toLocaleString("en-US")} kcal (${remCal > 0 ? `te quedan ${remCal.toLocaleString("en-US")} kcal` : "meta alcanzada"})${bal != null ? ` · Balance real vs Garmin: ${bal > 0 ? "+" : ""}${bal.toLocaleString("en-US")} kcal.` : "."}`
     );
     if (remProt > 0) {
+      const protPerKg = latestWeightKg ? ` (${((day.p || 0) / latestWeightKg).toFixed(1)} g/kg)` : "";
       nutritionBullets.push(
-        `Proteína: ${Math.round(day.p || 0)}g / ${goals.p}g. Te faltan ${remProt}g para proteger masa muscular y acelerar la recuperación.`
+        `Proteína: ${Math.round(day.p || 0)}g / ${goals.p}g${protPerKg}. Te faltan ${remProt}g para proteger masa muscular y acelerar la recuperación.`
       );
     } else {
-      nutritionBullets.push(`Meta de proteína cumplida (${Math.round(day.p || 0)}g / ${goals.p}g).`);
+      const protPerKg = latestWeightKg ? ` · ${((day.p || 0) / latestWeightKg).toFixed(1)} g/kg` : "";
+      nutritionBullets.push(`Meta de proteína cumplida (${Math.round(day.p || 0)}g / ${goals.p}g${protPerKg}).`);
     }
   } else {
+    const protTargetKg = latestWeightKg ? ` (~${(goals.p / latestWeightKg).toFixed(1)} g/kg para tus ${latestWeightKg} kg)` : "";
     nutritionBullets.push(
-      `Aún no cargaste comidas ${isToday ? "hoy" : "este día"}. Meta: ${goals.cal.toLocaleString("en-US")} kcal y ${goals.p}g de proteína.${calOut > 0 ? ` Garmin ya reporta ${calOut.toLocaleString("en-US")} kcal quemadas.` : ""}`
+      `Aún no cargaste comidas ${isToday ? "hoy" : "este día"}. Meta: ${goals.cal.toLocaleString("en-US")} kcal y ${goals.p}g de proteína${protTargetKg}.${calOut > 0 ? ` Garmin ya reporta ${calOut.toLocaleString("en-US")} kcal quemadas.` : ""}`
     );
   }
 
-  const extraSweatNote = (day.calActive || 0) >= 600
+  const sweatLossMl = (dayActivities || []).reduce((s, a) => s + (Number(a.waterEstimated) || 0), 0);
+  const extraSweatNote = sweatLossMl >= 250
+    ? ` Garmin estima ${sweatLossMl.toLocaleString("en-US")} ml perdidos en sudor hoy — reponé agua + electrolitos.`
+    : (day.calActive || 0) >= 600
     ? " Por tu alto gasto activo de hoy, sumá electrolitos/sodio además del agua."
     : "";
   const remWater = Math.max(0, effWaterGoal - waterMl);

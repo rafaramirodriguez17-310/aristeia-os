@@ -155,8 +155,9 @@ async function syncGarminData(apiKey, fromStr, toStr, activitiesLimit) {
   );
 
   const vo2From = addDays(toStr, -45);
+  const weightFrom = addDays(toStr, -365);
 
-  const [chunkResults, recentSingles, activitiesRaw, vo2RecentRaw] = await Promise.all([
+  const [chunkResults, recentSingles, activitiesRaw, vo2RecentRaw, weightYearRaw] = await Promise.all([
     Promise.all(
       chunks.map(async ({ from, to }) => {
         const [v2, sleeps, hrv, bb, hydration, maxMet, weights] = await Promise.all([
@@ -181,6 +182,7 @@ async function syncGarminData(apiKey, fromStr, toStr, activitiesLimit) {
       token
     ),
     garminGet(`/metrics-service/metrics/maxmet/daily/${vo2From}/${toStr}`, token),
+    garminGet(`/weight-service/weight/range/${weightFrom}/${toStr}`, token),
   ]);
 
   // 1. Merge chunked daily metrics
@@ -236,11 +238,23 @@ async function syncGarminData(apiKey, fromStr, toStr, activitiesLimit) {
         if (item.bodyBattery.chargedValue != null) d.bodyBatteryCharged = Math.round(item.bodyBattery.chargedValue);
         if (item.bodyBattery.drainedValue != null) d.bodyBatteryDrained = Math.round(item.bodyBattery.drainedValue);
         if (item.bodyBattery.latestValue != null) d.bodyBatteryLatest = Math.round(item.bodyBattery.latestValue);
-        const sleepEvt = Array.isArray(item.bodyBattery.activityEvents)
-          ? item.bodyBattery.activityEvents.find((e) => e.eventType === "SLEEP")
-          : null;
+        const rawEvents = Array.isArray(item.bodyBattery.activityEvents)
+          ? item.bodyBattery.activityEvents
+          : [];
+        const sleepEvt = rawEvents.find((e) => e.eventType === "SLEEP");
         if (sleepEvt?.bodyBatteryImpact != null) {
           d.bodyBatterySleepImpact = Math.round(sleepEvt.bodyBatteryImpact);
+        }
+        if (rawEvents.length > 0) {
+          d.bodyBatteryEvents = rawEvents
+            .filter((e) => e.eventType && e.bodyBatteryImpact != null)
+            .map((e) => ({
+              type: e.eventType,
+              time: typeof e.eventStartTimeLocal === "string" ? e.eventStartTimeLocal.slice(11, 16) : "",
+              impact: Math.round(e.bodyBatteryImpact),
+              durationMin: e.durationInMillis ? Math.round(e.durationInMillis / 60000) : null,
+              feedback: e.shortFeedback || null,
+            }));
         }
       }
 
@@ -430,6 +444,27 @@ async function syncGarminData(apiKey, fromStr, toStr, activitiesLimit) {
     }
   }
 
+  // Pick up historical Garmin weight entries (up to 1 year) so weight always appears even on 14-day syncs
+  const yearWeights = Array.isArray(weightYearRaw?.dailyWeightSummaries)
+    ? weightYearRaw.dailyWeightSummaries
+    : [];
+  for (const ws of yearWeights) {
+    const date = ws.summaryDate;
+    const lm = ws.latestWeight || ws.allWeightMetrics?.[0];
+    if (!date || !lm?.weight || bioMap[date]) continue;
+    bioMap[date] = {
+      date,
+      garminWeightId: lm.samplePk || date,
+      weight: round1(lm.weight / 1000),
+      imc: lm.bmi != null ? round1(lm.bmi) : null,
+      fat: lm.bodyFat != null ? round1(lm.bodyFat) : null,
+      muscle: lm.muscleMass != null ? round1(lm.muscleMass / 1000) : null,
+      water: lm.bodyWater != null ? round1(lm.bodyWater) : null,
+      visceral: lm.visceralFat != null ? Math.round(lm.visceralFat) : null,
+      source: "garmin",
+    };
+  }
+
   // 3. Filter out empty placeholder days & compute personalized Recovery score
   const sortedDays = Object.values(daysMap)
     .filter((d) => Object.keys(d).length > 1)
@@ -473,6 +508,11 @@ async function syncGarminData(apiKey, fromStr, toStr, activitiesLimit) {
       anaerobicTE: a.anaerobicTrainingEffect != null ? round1(a.anaerobicTrainingEffect) : null,
       trainingLoad: a.activityTrainingLoad != null ? Math.round(a.activityTrainingLoad) : null,
       trainingEffectLabel: a.trainingEffectLabel || null,
+      aerobicTEMsg: a.aerobicTrainingEffectMessage || null,
+      waterEstimated: a.waterEstimated != null ? Math.round(a.waterEstimated) : null,
+      avgStrideLength: a.avgStrideLength != null ? round1(a.avgStrideLength) : null,
+      locationName: a.locationName || null,
+      isPR: Boolean(a.pr || a.isPR),
       diffBodyBattery: a.differenceBodyBattery != null ? Math.round(a.differenceBodyBattery) : null,
       intensityMod: a.moderateIntensityMinutes != null ? Math.round(a.moderateIntensityMinutes) : null,
       intensityVig: a.vigorousIntensityMinutes != null ? Math.round(a.vigorousIntensityMinutes) : null,

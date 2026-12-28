@@ -603,6 +603,7 @@ const WH_ICO = {
   food: ["M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2", "M7 2v20", "M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"],
   drop: ["M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"],
   wind: ["M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2", "M9.6 4.6A2 2 0 1 1 11 8H2", "M12.6 19.4A2 2 0 1 0 14 16H2"],
+  scale: ["M12 3v18", "M5 7h14", "M5 7l-2 6h4l-2-6z", "M19 7l-2 6h4l-2-6z", "M8 21h8"],
 };
 
 function WhIco({ n, color }) {
@@ -874,6 +875,7 @@ function WhGarminDetails({ C, d, dayActivities, latestVo2Max, T }) {
                   {a.trainingLoad != null && <span>Carga: <b style={{ color: C.ok }}>{a.trainingLoad}</b></span>}
                   {a.aerobicTE != null && <span>TE Aeróbico: <b style={{ color: C.tx }}>{a.aerobicTE}</b></span>}
                   {a.anaerobicTE != null && a.anaerobicTE > 0 && <span>Anaeróbico: <b style={{ color: C.mid }}>{a.anaerobicTE}</b></span>}
+                  {a.waterEstimated != null && a.waterEstimated > 0 && <span>Sudor est.: <b style={{ color: T.blue }}>{fmtN(a.waterEstimated)} ml</b></span>}
                   {a.diffBodyBattery != null && <span>Body Battery: <b style={{ color: C.bad }}>{a.diffBodyBattery}</b></span>}
                 </div>
                 <HRZonesBar zones={a.hrZones} T={T} />
@@ -983,6 +985,185 @@ function BodyBatteryCurveCard({ C, d, isToday, T }) {
         </div>
       ) : (
         <div style={{ fontSize: 12, color: C.mu }}>Presioná <b>Sync Garmin</b> arriba para cargar la curva hora por hora de este día.</div>
+      )}
+
+      {Array.isArray(d.bodyBatteryEvents) && d.bodyBatteryEvents.length > 0 && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12, paddingTop: 12, borderTop: `1px solid ${C.bd}` }}>
+          {d.bodyBatteryEvents.map((ev, idx) => {
+            const labelMap = { SLEEP: "🌙 Sueño", NAP: "😴 Siesta", STRESS: "⚡ Estrés", RECOVERY: "🔋 Recuperación", ACTIVITY: "🏃 Actividad" };
+            const evLabel = labelMap[ev.type] || ev.type;
+            const col = ev.impact > 0 ? C.ok : ev.impact < 0 ? C.bad : C.mu;
+            return (
+              <span key={`${ev.type}-${idx}`} style={{
+                fontSize: 11, fontWeight: 600, padding: "4px 9px", borderRadius: 999,
+                background: T.card2, border: `1px solid ${C.bd}`, color: C.tx, fontVariantNumeric: "tabular-nums",
+              }}>
+                {evLabel}{ev.time ? ` ${ev.time}` : ""}{" "}
+                <b style={{ color: col }}>{ev.impact > 0 ? `+${ev.impact}` : ev.impact}</b>
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </WhCard>
+  );
+}
+
+function WeightDashboardCard({ C, bios = [], activeDate, userHeight, onQuickLogWeight, onOpenBio, T }) {
+  const [adding, setAdding] = useState(false);
+  const [wInp, setWInp] = useState("");
+  const [fInp, setFInp] = useState("");
+  const [mInp, setMInp] = useState("");
+
+  const sorted = useMemo(
+    () => [...(bios || [])].filter((b) => b && b.weight > 0).sort((a, b) => (a.date || "").localeCompare(b.date || "")),
+    [bios]
+  );
+
+  // Pick weigh-in on activeDate, or latest on/before activeDate, or overall latest
+  const upToActive = useMemo(() => sorted.filter((b) => b.date <= activeDate), [sorted, activeDate]);
+  const latest = upToActive.length > 0 ? upToActive[upToActive.length - 1] : sorted[sorted.length - 1] || null;
+  const prev = useMemo(() => {
+    if (!latest) return null;
+    const idx = sorted.findIndex((b) => b.id === latest.id && b.date === latest.date);
+    return idx > 0 ? sorted[idx - 1] : null;
+  }, [sorted, latest]);
+
+  const delta = latest && prev ? r1(latest.weight - prev.weight) : null;
+  const spark = sorted.slice(-10);
+
+  const handleSave = (e) => {
+    e.preventDefault();
+    const w = parseFloat(wInp);
+    if (!w || isNaN(w) || w < 20 || w > 300) return;
+    onQuickLogWeight(activeDate, w, parseFloat(fInp) || null, parseFloat(mInp) || null);
+    setWInp("");
+    setFInp("");
+    setMInp("");
+    setAdding(false);
+  };
+
+  // Build mini SVG sparkline
+  const sparkPath = useMemo(() => {
+    if (spark.length < 2) return null;
+    const vals = spark.map((s) => s.weight);
+    const minV = Math.min(...vals), maxV = Math.max(...vals);
+    const span = Math.max(0.5, maxV - minV);
+    const W = 180, H = 42, pad = 5;
+    const pts = spark.map((s, i) => ({
+      x: pad + (i / (spark.length - 1)) * (W - pad * 2),
+      y: pad + (1 - (s.weight - minV) / span) * (H - pad * 2),
+      w: s.weight,
+    }));
+    const dPath = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+    return { W, H, pts, dPath };
+  }, [spark]);
+
+  const imc = latest ? (latest.imc ?? calcIMC(latest.weight, latest.height || userHeight)) : null;
+
+  return (
+    <WhCard
+      C={C}
+      icon="scale"
+      title="Peso y composición"
+      right={
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <button
+            type="button"
+            onClick={() => setAdding((v) => !v)}
+            style={{
+              background: adding ? T.card2 : `${T.accent}20`,
+              color: adding ? C.mu : T.accent,
+              border: `1px solid ${adding ? C.bd : `${T.accent}66`}`,
+              borderRadius: 8, padding: "4px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: C.font,
+            }}
+          >
+            {adding ? "Cancelar" : "+ Peso"}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenBio}
+            style={{
+              background: "transparent", color: C.mu, border: `1px solid ${C.bd}`,
+              borderRadius: 8, padding: "4px 8px", fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: C.font,
+            }}
+          >
+            Ver todo
+          </button>
+        </div>
+      }
+    >
+      {adding ? (
+        <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ fontSize: 12, color: C.mu }}>Registrar para <b>{activeDate}</b></div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+            <input
+              type="number" step="0.1" required placeholder="Peso (kg)" value={wInp}
+              onChange={(e) => setWInp(e.target.value)}
+              style={{ background: T.inputBg, border: `1px solid ${C.bd}`, borderRadius: 8, padding: "8px 10px", color: C.tx, fontSize: 13, fontFamily: C.font, width: "100%", boxSizing: "border-box" }}
+            />
+            <input
+              type="number" step="0.1" placeholder="Grasa %" value={fInp}
+              onChange={(e) => setFInp(e.target.value)}
+              style={{ background: T.inputBg, border: `1px solid ${C.bd}`, borderRadius: 8, padding: "8px 10px", color: C.tx, fontSize: 13, fontFamily: C.font, width: "100%", boxSizing: "border-box" }}
+            />
+            <input
+              type="number" step="0.1" placeholder="Músculo kg" value={mInp}
+              onChange={(e) => setMInp(e.target.value)}
+              style={{ background: T.inputBg, border: `1px solid ${C.bd}`, borderRadius: 8, padding: "8px 10px", color: C.tx, fontSize: 13, fontFamily: C.font, width: "100%", boxSizing: "border-box" }}
+            />
+          </div>
+          <button type="submit" style={{
+            background: T.btn, color: T.btnt, border: "none", borderRadius: 8,
+            padding: "8px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: C.font,
+          }}>
+            Guardar pesaje
+          </button>
+        </form>
+      ) : latest ? (
+        <>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
+            <div>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                <span style={{ fontSize: 34, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>
+                  {latest.weight.toFixed(1)}<span style={{ fontSize: 15, color: C.mu, fontWeight: 500 }}> kg</span>
+                </span>
+                {delta != null && delta !== 0 && (
+                  <span style={{
+                    fontSize: 12, fontWeight: 700, fontVariantNumeric: "tabular-nums",
+                    color: delta <= 0 ? C.ok : C.mid,
+                  }}>
+                    {delta > 0 ? `+${delta}` : delta} kg
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 12, color: C.mu, marginTop: 6 }}>
+                {latest.date === activeDate ? "Pesaje de este día" : `Último registro · ${latest.date}`}
+                {latest.source === "garmin" ? " · Garmin" : ""}
+              </div>
+            </div>
+
+            {sparkPath && (
+              <svg width={sparkPath.W} height={sparkPath.H} viewBox={`0 0 ${sparkPath.W} ${sparkPath.H}`} style={{ flexShrink: 0, maxWidth: "46%" }}>
+                <path d={sparkPath.dPath} fill="none" stroke={T.accent} strokeWidth="2" strokeLinejoin="round" />
+                {sparkPath.pts.map((p, i) => (
+                  <circle key={i} cx={p.x} cy={p.y} r={i === sparkPath.pts.length - 1 ? 3.5 : 2} fill={T.accent} />
+                ))}
+              </svg>
+            )}
+          </div>
+
+          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 14, paddingTop: 12, borderTop: `1px solid ${C.bd}`, fontSize: 12, color: C.mu, fontVariantNumeric: "tabular-nums" }}>
+            {imc != null && <span>IMC: <b style={{ color: C.tx }}>{imc}</b></span>}
+            {latest.fat != null && <span>Grasa: <b style={{ color: C.bad }}>{latest.fat}%</b></span>}
+            {latest.muscle != null && <span>Músculo: <b style={{ color: C.ok }}>{latest.muscle} kg</b></span>}
+            {latest.water != null && <span>Agua corp.: <b style={{ color: T.blue }}>{latest.water}%</b></span>}
+          </div>
+        </>
+      ) : (
+        <div style={{ fontSize: 13, color: C.mu, lineHeight: 1.5 }}>
+          Aún no hay registros de peso cargados. Tocá <b>+ Peso</b> o sincronizá Garmin para ver tu evolución aquí.
+        </div>
       )}
     </WhCard>
   );
@@ -1121,7 +1302,7 @@ function InteractiveCoachCard({ C, coach, vo2Val, isToday, T }) {
 }
 
 function DashboardWhoop(props) {
-  const { activeDayData: d, last7, goals, setTab, activeDate, today, garminActivities, latestVo2Max, waterGoalMl, onAdjustWater, db = [], onQuickAddFood, T } = props;
+  const { activeDayData: d, last7, goals, setTab, activeDate, today, garminActivities, latestVo2Max, waterGoalMl, onAdjustWater, db = [], onQuickAddFood, bios = [], userHeight, onQuickLogWeight, T } = props;
   const [detail, setDetail] = useState(false);
   const C = {
     card: T.card, tx: T.text, mu: T.muted, bd: T.border, font: T.font,
@@ -1146,6 +1327,13 @@ function DashboardWhoop(props) {
     [garminActivities, activeDate]
   );
 
+  const latestWeightKg = useMemo(() => {
+    const valid = (bios || []).filter((b) => b && b.weight > 0).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    const upTo = valid.filter((b) => b.date <= activeDate);
+    const pick = upTo.length > 0 ? upTo[upTo.length - 1] : valid[valid.length - 1];
+    return pick ? pick.weight : null;
+  }, [bios, activeDate]);
+
   const coach = useMemo(
     () =>
       buildCoachAnalysis({
@@ -1155,9 +1343,10 @@ function DashboardWhoop(props) {
         dayActivities,
         last7,
         latestVo2Max,
+        latestWeightKg,
         isToday,
       }),
-    [d, goals, waterGoalMl, dayActivities, last7, latestVo2Max, isToday]
+    [d, goals, waterGoalMl, dayActivities, last7, latestVo2Max, latestWeightKg, isToday]
   );
 
   const quickFoods = useMemo(() => (db || []).slice(0, 4), [db]);
@@ -1345,8 +1534,13 @@ function DashboardWhoop(props) {
       {/* 5. ETAPAS DE SUEÑO + ESFUERZO Y ESTRÉS */}
       <WhExtras C={C} d={d} isToday={isToday} />
 
-      {/* 6. PASOS + CALORÍAS QUEMADAS */}
+      {/* 6. PESO Y COMPOSICIÓN + PASOS + CALORÍAS QUEMADAS */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
+        <WeightDashboardCard
+          C={C} bios={bios} activeDate={activeDate} userHeight={userHeight}
+          onQuickLogWeight={onQuickLogWeight} onOpenBio={() => setTab("bio")} T={T}
+        />
+
         <WhCard C={C} icon="steps" title={`Pasos${isToday ? " · parcial" : ""}`}>
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
             <WhRing C={C} size={84} sw={9} pct={steps ? steps / STEPS_GOAL : 0} color={zone(steps, STEPS_GOAL, 6000)} text="" />
@@ -3997,7 +4191,8 @@ export default function App() {
       bodyBatteryDrained: h.bodyBatteryDrained ?? null, bodyBatteryLatest: h.bodyBatteryLatest ?? null,
       bodyBatterySleepImpact: h.bodyBatterySleepImpact ?? null,
       bodyBatteryTimeline: Array.isArray(h.bodyBatteryTimeline) ? h.bodyBatteryTimeline : [],
-      steps: h.steps || null, stepGoal: h.stepGoal ?? null, distanceMeters: h.distanceMeters ?? null,
+      bodyBatteryEvents: Array.isArray(h.bodyBatteryEvents) ? h.bodyBatteryEvents : [],
+      steps: h.steps || null, stepGoal: h.stepGoal ?? null, distanceMeters: h.distanceMeters ?? null, floorsAscended: h.floorsAscended ?? null,
       balance: calIn - (h.calOut || 0),
       goals: h.goals || { ...DEFAULT_GOALS },
       focus: h.focus || [],
@@ -4027,6 +4222,30 @@ export default function App() {
 
   const formattedRawDate = new Date(activeDate + "T12:00:00").toLocaleDateString("es-ES", { weekday: "short", day: "2-digit", month: "long", year: "numeric" });
   const rawDate = formattedRawDate.charAt(0).toUpperCase() + formattedRawDate.slice(1);
+
+  const handleQuickLogWeight = useCallback((date, weightKg, fatPct, muscleKg) => {
+    const w = r1(Number(weightKg));
+    if (!w || isNaN(w)) return;
+    setBios((prev) => {
+      const i = prev.findIndex((b) => b.date === date);
+      const base = i >= 0 ? prev[i] : { id: uid(), date, height: userHeight };
+      const next = {
+        ...base,
+        weight: w,
+        imc: calcIMC(w, base.height || userHeight),
+        ...(fatPct != null ? { fat: r1(fatPct) } : {}),
+        ...(muscleKg != null ? { muscle: r1(muscleKg) } : {}),
+        source: "manual",
+      };
+      if (i >= 0) {
+        const u = [...prev];
+        u[i] = next;
+        return u;
+      }
+      return [...prev, next].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    });
+    showToast(`⚖️ Peso guardado: ${w} kg (${date})`);
+  }, [userHeight, showToast]);
 
   const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
   const changeDate = (days) => {
@@ -4162,6 +4381,7 @@ export default function App() {
                   garminActivities={garminActivities} latestVo2Max={garminMeta?.latestVo2Max}
                   waterGoalMl={waterGoalMl} onAdjustWater={handleAdjustWater}
                   db={db} onQuickAddFood={handleQuickAddFood}
+                  bios={bios} userHeight={userHeight} onQuickLogWeight={handleQuickLogWeight}
                   T={T}
                 />
               )}
